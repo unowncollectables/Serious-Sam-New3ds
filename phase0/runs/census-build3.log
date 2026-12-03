@@ -1,0 +1,27 @@
+[  1%] Built target ecc
+[  3%] Built target amp11lib
+[ 23%] Built target ParseEntities
+[ 25%] Built target Game
+[ 28%] Built target Shaders
+[ 31%] Built target engine_safemath
+[ 70%] Built target Entities
+[ 71%] Building CXX object CMakeFiles/Engine.dir/Engine/World/WorldIO.cpp.o
+[ 71%] Linking CXX shared library Debug/libEngine.so
+[ 98%] Built target Engine
+[ 98%] Building CXX object CMakeFiles/MakeFONT.dir/MakeFONT/MakeFONT.cpp.o
+[ 98%] Building CXX object CMakeFiles/TEXConv.dir/TEXConv/TEXConv.cpp.o
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/LevelInfo.cpp.o
+[ 98%] Building CXX object CMakeFiles/DedicatedServer.dir/DedicatedServer/DedicatedServer.cpp.o
+[ 98%] Linking CXX executable MakeFONT
+[ 98%] Built target MakeFONT
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/CmdLine.cpp.o
+[ 98%] Linking CXX executable TEXConv
+[ 98%] Built target TEXConv
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/SeriousSam.cpp.o
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/VarList.cpp.o
+[ 98%] Linking CXX executable DedicatedServer
+[ 98%] Built target DedicatedServer
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/Credits.cpp.o
+[ 99%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/GLSettings.cpp.o
+[ 99%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/LCDDrawing.cpp.o
+[ 99%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/SplashScreen.cpp.o

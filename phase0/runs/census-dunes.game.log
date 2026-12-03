@@ -1,0 +1,278 @@
+
+--- Serious Engine Startup ---
+  SeriousEngine Build: 10000.10
+
+Running 64-bit version
+Executable: /home/hatch/workspace/sam-3ds-port/phase0/census-stage/Bin/
+Assumed engine data directory: /home/hatch/workspace/sam-3ds-port/phase0/census-stage/
+Assumed mods library directory: /home/hatch/workspace/sam-3ds-port/phase0/census-stage/
+
+Examining underlying OS...
+  Type: Unix
+
+Detecting CPU...
+  Vendor: GenuineIntel
+  Type: 0, Family: 6, Model: 5, Stepping: 11
+  MMX : Yes
+  CMOV: Yes
+  Clock: 1396MHz
+
+Cannot load variable from 'DefaultMod.txt':
+Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/census-stage/DefaultMod.txt' (No such file or directory) ()
+Current mod: <none>
+Loading group files...
+  /home/hatch/workspace/sam-3ds-port/phase0/census-stage/SE1_10b.gro: 105 files
+  /home/hatch/workspace/sam-3ds-port/phase0/census-stage/SE1_10.gro: 1802 files
+  /home/hatch/workspace/sam-3ds-port/phase0/census-stage/1_04_patch.gro: 1 files
+  /home/hatch/workspace/sam-3ds-port/phase0/census-stage/1_00c_scripts.gro: 28 files
+  /home/hatch/workspace/sam-3ds-port/phase0/census-stage/1_00c_Logo.gro: 1 files
+  /home/hatch/workspace/sam-3ds-port/phase0/census-stage/1_00c.gro: 2267 files
+  /home/hatch/workspace/sam-3ds-port/phase0/census-stage/1_00_music.gro: 55 files
+
+Detecting input devices...
+  joysticks found: 0
+  joysticks allowed: 0
+
+
+GfxLibrary: InitAPI
+GfxLibrary: OpenGL InitAPIs.
+Initializing sound...
+Trying load libvorbisfile.so.3 ...
+  vorbisfile shared library loaded, ogg playing enabled
+  amp11lib shared library loaded, mpx playing enabled
+  Detected devices: 0
+
+
+WARNING: Gamma, brightness and contrast are not adjustable!
+
+Command line: ' "+portable" "+level" "Levels/07_Dunes.wld"'
+
+WARNING: SeriousSam didn't shut down properly last time!
+  joysticks found: 0
+  joysticks allowed: 0
+Loading game library '/home/hatch/workspace/sam-3ds-port/phase0/census-stage/Bin/libGame.so'...
+include "Scripts/PersistentSymbols.ini";
+<command>(1): Cannot load script file 'Scripts/PersistentSymbols.ini"': Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/census-stage/Scripts/PersistentSymbols.ini' (No such file or directory) ()
+Cannot load game settings:
+Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/census-stage/Data/SeriousSam.gms' (No such file or directory) ()
+  Using defaults
+SDL audio initialization ...
+SDL_OpenAudioDevice() error: ALSA: Couldn't open audio device: No such file or directory
+Setting sound format ...
+SDL audio initialization ...
+SDL_OpenAudioDevice() error: ALSA: Couldn't open audio device: No such file or directory
+
+Cannot load variable from 'Data/Var/ModName.var':
+Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/census-stage/Data/Var/ModName.var' (No such file or directory) ()
+Serious Sam version: v1.10
+
+Active mod: -   T H E  F I R S T  E N C O U N T E R   -
+Reading levels directory...
+  file 'Levels/01_Hatshepsut.wld' : 'Hatshepsut' spawn=0x0005000f
+  file 'Levels/07_Dunes.wld' : 'Dunes' spawn=0x0005000f
+  file 'Levels/15_TheGreatPyramid.wld' : 'The Great Pyramid' spawn=0x0005000f
+  file 'Levels/Intro.wld' : 'Intro and Flyover' spawn=0x00000000
+Reading demos directory...
+  Demos/auto-demo0001.dem
+  Demos/auto-demo0002.dem
+  Demos/auto-demoMP0001.dem
+  Demos/auto-demoMP0002.dem
+  Levels/Intro.wld
+
+* START NEW DISPLAY MODE ...
+  Starting display mode: 1024x768xdesktop (window, normal)
+Multimonitor is not supported on this platform.
+
+* OpenGL context created: *----------------------------------
+  (Mesa, llvmpipe (LLVM 20.1.2, 256 bits), 4.5 (Compatibility Profile) Mesa 25.2.8-0ubuntu0.24.04.5)
+
+All textures reloaded.
+
+Automatic 3D-board preferences adjustment...
+Detected: Mesa - llvmpipe (LLVM 20.1.2, 256 bits) - 4.5 (Compatibility Profile) Mesa 25.2.8-0ubuntu0.24.04.5
+Matching: * (unrecognized 3D accelerator)
+Different than last, applying new preferences.
+Mode: normal
+GLSET: Initial setup.
+All models reloaded.
+Scripts\GLSettings\Initial.ini(88): Identifier 'gfx_fProbeRatio' is not declared
+Scripts\GLSettings\Initial.ini(88): Cannot assign: different types
+GLSET: Normal video preferences.
+All textures reloaded.
+All shadows uncached.
+Done.
+
+Command line world: 'Levels/07_Dunes.wld'
+Starting session: 'Levels/07_Dunes.wld'
+  level: 'Levels/07_Dunes.wld'
+  spawnflags: 00010002
+  max players: 1
+  waiting: 0
+  network is off
+CENSUS-BEGIN world='Dunes' file='Levels/07_Dunes.wld'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Coop Big Beast Spawner' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Small Beast' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='2nd wave bull spawners' type=3 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='1st wave bull spawners' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='2nd wave bull spawners' type=3 group=1 total=2 template='Eyeman'
+CENSUS-SPAWNER name='1st wave bull spawners' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='1st wave bull spawners' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='2nd wave bull spawners' type=1 group=1 total=1 template='Eyeman'
+CENSUS-SPAWNER name='Spawn BigWalker on dunes' type=3 group=1 total=2 template='Walker'
+CENSUS-SPAWNER name='Spawn Boneman on dunes' type=1 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Eyeman on dunes' type=3 group=1 total=2 template='Eyeman'
+CENSUS-SPAWNER name='Spawn Eyeman on dunes' type=3 group=1 total=2 template='Eyeman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Spawn Walker on approach' type=1 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Walker on approach' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Walker on approach' type=1 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn kamikaze wWalkers' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn kamikaze wWalkers' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn kamikaze wWalkers' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn kamikaze wWalkers' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn kamikaze wWalkers' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn kamikaze wWalkers' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn kamikaze wWalkers' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Boneman on approach' type=0 group=2 total=3 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on approach' type=0 group=2 total=3 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Walkers Party' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Walkers Party' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Serious Bull on approach' type=0 group=2 total=3 template='Werebull'
+CENSUS-SPAWNER name='Spawn Serious Bull on approach' type=0 group=2 total=3 template='Werebull'
+CENSUS-SPAWNER name='Spawn Bull in corner' type=0 group=2 total=6 template='Headman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Bull in corner' type=0 group=2 total=6 template='Werebull'
+CENSUS-SPAWNER name='Spawn Boneman in up corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in up corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Kamikaze in up corner' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Bull in up corner' type=0 group=2 total=6 template='Werebull'
+CENSUS-SPAWNER name='Spawn Boneman in up corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman in up corner' type=1 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn Bull in up corner' type=0 group=2 total=6 template='Werebull'
+CENSUS-SPAWNER name='Spawn Kamikaze in up corner' type=1 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn bull on Walker Party' type=0 group=2 total=3 template='Werebull'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Kamikaze on approach' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Walker on Kamikaze Party' type=0 group=1 total=2 template='Walker'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=2 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Spawn Kamikaze on dunes' type=0 group=1 total=3 template='Headman'
+CENSUS-SPAWNER name='Spawn Boneman on Mix Party' type=3 group=1 total=2 template='Boneman'
+CENSUS-SPAWNER name='Spawn side Walker on Big Fight' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Bull on mix party' type=0 group=1 total=1 template='Werebull'
+CENSUS-SPAWNER name='Spawn Walker on Serious Kamikaze Party' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Walker on Serious Kamikaze Party' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn side Walker on Big Fight' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn side Walker on Big Fight' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Small Beast' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Small Beast - Serious' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Big Beast Spawner' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Bomber on Boneman party' type=0 group=1 total=1 template='Headman'
+CENSUS-SPAWNER name='Spawn Boneman on Walkers' type=0 group=3 total=8 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Spawn Bomber on Boneman party' type=0 group=1 total=1 template='Headman'
+CENSUS-SPAWNER name='Spawn Bomber on Boneman party' type=0 group=1 total=1 template='Headman'
+CENSUS-SPAWNER name='Spawn Boneman on Walkers' type=0 group=3 total=8 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman On Walker party' type=0 group=2 total=3 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman On Walker party' type=0 group=2 total=3 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman On Walker party' type=0 group=2 total=3 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman on Kosina' type=1 group=1 total=5 template='Boneman'
+CENSUS-SPAWNER name='Enemy spawner' type=0 group=1 total=30 template='Woman'
+CENSUS-SPAWNER name='Spawn Beast 1' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 1' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 2' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 2' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 3' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 4' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 5' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 6' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 7' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Beast 7' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Eyeman On Beast Party' type=1 group=1 total=2 template='Eyeman'
+CENSUS-SPAWNER name='Eyeman On Beast Party' type=1 group=1 total=2 template='Eyeman'
+CENSUS-SPAWNER name='Spawn Big Walker' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Small Walker' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Small Walker' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Small Walker' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Small Walker' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Big Walker' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Big Walker' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Spawn Boneman On Walker party' type=0 group=2 total=3 template='Boneman'
+CENSUS-SPAWNER name='Small Beast' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Small Beast' type=0 group=1 total=1 template='Beast'
+CENSUS-SPAWNER name='Spawn Boneman On Small Pill' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Spawn Boneman On Small Pill' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Kamikaze spawner' type=0 group=1 total=8 template='Headman'
+CENSUS-SPAWNER name='Kamikaze spawner' type=0 group=1 total=8 template='Headman'
+CENSUS-SPAWNER name='Kamikaze spawner' type=0 group=1 total=8 template='Headman'
+CENSUS-SPAWNER name='Kamikaze spawner' type=0 group=1 total=8 template='Headman'
+CENSUS-SPAWNER name='Enemy spawner' type=0 group=1 total=1 template='Scorpman'
+CENSUS-SPAWNER name='Enemy spawner' type=0 group=1 total=1 template='Scorpman'
+CENSUS-SPAWNER name='Enemy spawner boneman' type=0 group=1 total=1 template='Boneman'
+CENSUS-SPAWNER name='Enemy spawner' type=0 group=1 total=1 template='Walker'
+CENSUS-SPAWNER name='Enemy spawner' type=0 group=1 total=1 template='Walker'
+CENSUS-END entities=668 spawners=162 sumGroup=179 sumTotal=384
+  started.
+Adding player: '^oSerious Sam^r'
+  done.

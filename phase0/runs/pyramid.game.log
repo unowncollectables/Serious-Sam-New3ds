@@ -1,0 +1,116 @@
+
+--- Serious Engine Startup ---
+  SeriousEngine Build: 10000.10
+
+Running 64-bit version
+Executable: /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/Bin/
+Assumed engine data directory: /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/
+Assumed mods library directory: /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/
+
+Examining underlying OS...
+  Type: Unix
+
+Detecting CPU...
+  Vendor: AuthenticAMD
+  Type: 0, Family: 15, Model: 0, Stepping: 2
+  MMX : Yes
+  CMOV: Yes
+  Clock: 1198MHz
+
+Cannot load variable from 'DefaultMod.txt':
+Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/DefaultMod.txt' (No such file or directory) ()
+Current mod: <none>
+Loading group files...
+  /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/SE1_10b.gro: 105 files
+  /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/SE1_10.gro: 1802 files
+  /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/1_04_patch.gro: 1 files
+  /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/1_00c_scripts.gro: 28 files
+  /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/1_00c_Logo.gro: 1 files
+  /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/1_00c.gro: 2267 files
+  /home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/1_00_music.gro: 55 files
+
+Detecting input devices...
+  joysticks found: 0
+  joysticks allowed: 0
+
+
+GfxLibrary: InitAPI
+GfxLibrary: OpenGL InitAPIs.
+Initializing sound...
+Trying load libvorbisfile.so.3 ...
+  vorbisfile shared library loaded, ogg playing enabled
+  amp11lib shared library loaded, mpx playing enabled
+  Detected devices: 0
+
+
+WARNING: Gamma, brightness and contrast are not adjustable!
+
+Command line: ' "+portable" "+level" "Levels/15_TheGreatPyramid.wld"'
+
+WARNING: SeriousSam didn't shut down properly last time!
+  joysticks found: 0
+  joysticks allowed: 0
+Loading game library '/home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/Bin/libGame.so'...
+include "Scripts/PersistentSymbols.ini";
+<command>(1): Cannot load script file 'Scripts/PersistentSymbols.ini"': Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/Scripts/PersistentSymbols.ini' (No such file or directory) ()
+Cannot load game settings:
+Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/Data/SeriousSam.gms' (No such file or directory) ()
+  Using defaults
+SDL audio initialization ...
+SDL_OpenAudioDevice() error: ALSA: Couldn't open audio device: No such file or directory
+Setting sound format ...
+SDL audio initialization ...
+SDL_OpenAudioDevice() error: ALSA: Couldn't open audio device: No such file or directory
+
+Cannot load variable from 'Data/Var/ModName.var':
+Cannot open file `/home/hatch/workspace/sam-3ds-port/phase0/desktop-stage/Data/Var/ModName.var' (No such file or directory) ()
+Serious Sam version: v1.10
+
+Active mod: -   T H E  F I R S T  E N C O U N T E R   -
+Reading levels directory...
+  file 'Levels/01_Hatshepsut.wld' : 'Hatshepsut' spawn=0x0005000f
+  file 'Levels/07_Dunes.wld' : 'Dunes' spawn=0x0005000f
+  file 'Levels/15_TheGreatPyramid.wld' : 'The Great Pyramid' spawn=0x0005000f
+  file 'Levels/Intro.wld' : 'Intro and Flyover' spawn=0x00000000
+Reading demos directory...
+  Demos/auto-demo0001.dem
+  Demos/auto-demo0002.dem
+  Demos/auto-demoMP0001.dem
+  Demos/auto-demoMP0002.dem
+  Levels/Intro.wld
+
+* START NEW DISPLAY MODE ...
+  Starting display mode: 1024x768xdesktop (window, normal)
+Multimonitor is not supported on this platform.
+
+* OpenGL context created: *----------------------------------
+  (Mesa, llvmpipe (LLVM 20.1.2, 256 bits), 4.5 (Compatibility Profile) Mesa 25.2.8-0ubuntu0.24.04.5)
+
+All textures reloaded.
+
+Automatic 3D-board preferences adjustment...
+Detected: Mesa - llvmpipe (LLVM 20.1.2, 256 bits) - 4.5 (Compatibility Profile) Mesa 25.2.8-0ubuntu0.24.04.5
+Matching: * (unrecognized 3D accelerator)
+Different than last, applying new preferences.
+Mode: normal
+GLSET: Initial setup.
+All models reloaded.
+Scripts\GLSettings\Initial.ini(88): Identifier 'gfx_fProbeRatio' is not declared
+Scripts\GLSettings\Initial.ini(88): Cannot assign: different types
+GLSET: Normal video preferences.
+All textures reloaded.
+All shadows uncached.
+Done.
+
+Command line world: 'Levels/15_TheGreatPyramid.wld'
+Starting session: 'Levels/15_TheGreatPyramid.wld'
+  level: 'Levels/15_TheGreatPyramid.wld'
+  spawnflags: 00010002
+  max players: 1
+  waiting: 0
+  network is off
+  started.
+Adding player: '^oSerious Sam^r'
+  done.
+Saved game: SaveGame/Player0/Quick/QuickSave000003.sav
+stopping game.

@@ -1,0 +1,19 @@
+[  1%] Built target ecc
+[  3%] Built target amp11lib
+[ 23%] Built target ParseEntities
+[ 25%] Built target Game
+[ 28%] Built target Shaders
+[ 31%] Built target engine_safemath
+[ 70%] Built target Entities
+[ 70%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundDecoder.cpp.o
+In file included from /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/External/libogg/include/ogg/ogg.h:25,
+                 from /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/External/libvorbis/include/vorbis/codec.h:26,
+                 from /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/External/libvorbis/include/vorbis/vorbisfile.h:27,
+                 from /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Sound/SoundDecoder.cpp:102:
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/External/libogg/include/ogg/os_types.h:143:12: fatal error: ogg/config_types.h: No such file or directory
+  143 | #  include <ogg/config_types.h>
+      |            ^~~~~~~~~~~~~~~~~~~~
+compilation terminated.
+make[2]: *** [CMakeFiles/Engine.dir/build.make:2135: CMakeFiles/Engine.dir/Engine/Sound/SoundDecoder.cpp.o] Error 1
+make[1]: *** [CMakeFiles/Makefile2:263: CMakeFiles/Engine.dir/all] Error 2
+make: *** [Makefile:136: all] Error 2

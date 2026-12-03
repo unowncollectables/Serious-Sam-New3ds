@@ -1,0 +1,554 @@
+Will build with 'make -j4' ... please edit this script if incorrect.
++ rm -rf cmake-build
++ mkdir cmake-build
++ cd cmake-build
++ cmake -DCMAKE_BUILD_TYPE=Release .. -DCMAKE_PREFIX_PATH=/home/hatch/workspace/research_notes/serious-sam-deep/round2/build/prefix
+-- The C compiler identification is GNU 13.3.0
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE  
+-- Found SDL2: /home/hatch/workspace/research_notes/serious-sam-deep/round2/build/prefix/lib/libSDL2main.a;/home/hatch/workspace/research_notes/serious-sam-deep/round2/build/prefix/lib/libSDL2.so  
+-- Found ZLIB: /usr/lib/x86_64-linux-gnu/libz.so (found version "1.3")  
+-- Using assembler code (when available)
+-- Using CMakeLists.txt from subdirectory
+-- Building Serious Sam Classic The First Encounter
+-- Set GNU Linux TRUE
+-- Using LOCAL Install
+-- Operating system name: Ubuntu
+-- Arch bits: 64
+-- Installed libraries dir: /usr/lib/x86_64-linux-gnu
+-- Not using i386 nasm ASM
+-- Compile a standard game
+-- Configuring done (8.2s)
+-- Generating done (1.0s)
+-- Build files have been written to: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/cmake-build
++ echo 'ECC first'
+ECC first
++ make ecc
+[  0%] Building CXX object CMakeFiles/ecc.dir/Ecc/Main.cpp.o
+[100%] Building CXX object CMakeFiles/ecc.dir/Ecc/Parser.cpp.o
+[100%] Building CXX object CMakeFiles/ecc.dir/Ecc/Scanner.cpp.o
+[100%] Linking CXX executable ecc
+[100%] Built target ecc
++ echo 'Then the rest...'
+Then the rest...
++ make -j4
+[  0%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/binfile/binfarc.cpp.o
+[  0%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/binfile/binfstd.cpp.o
+[  1%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/binfile/binfile.cpp.o
+[  2%] Built target ecc
+[  2%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/BaseEvents.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/BaseEvents.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/BaseEvents_tables.h
+[  2%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/amp11lib.cpp.o
+[  2%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableBrushEntity.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableBrushEntity.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableBrushEntity_tables.h
+[  2%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableEntity.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableEntity.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableEntity_tables.h
+[  2%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/amp1dec.cpp.o
+[  3%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableModelEntity.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableModelEntity.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/MovableModelEntity_tables.h
+[  3%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/PlayerEntity.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/PlayerEntity.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Classes/PlayerEntity_tables.h
+[  3%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Acid.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Acid.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Acid_tables.h
+[  3%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AirWave.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AirWave.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AirWave_tables.h
+[  3%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AmmoItem.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AmmoItem.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AmmoItem_tables.h
+[  3%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AmmoPack.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AmmoPack.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AmmoPack_tables.h
+[  4%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AnimationHub.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AnimationHub.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AnimationHub_tables.h
+[  4%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AnimationChanger.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AnimationChanger.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/AnimationChanger_tables.h
+[  4%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/amp2dec.cpp.o
+[  4%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ArmorItem.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ArmorItem.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ArmorItem_tables.h
+[  4%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BackgroundViewer.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BackgroundViewer.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BackgroundViewer_tables.h
+[  4%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Beast.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Beast.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Beast_tables.h
+[  4%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BasicEffects.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BasicEffects.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BasicEffects_tables.h
+[  4%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BigHead.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BigHead.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BigHead_tables.h
+[  5%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BlendController.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BlendController.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BlendController_tables.h
+[  5%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BloodSpray.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BloodSpray.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/BloodSpray_tables.h
+[  5%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Bouncer.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Bouncer.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Bouncer_tables.h
+[  5%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Boneman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Boneman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Boneman_tables.h
+[  5%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Bullet.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Bullet.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Bullet_tables.h
+[  5%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Camera.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Camera.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Camera_tables.h
+[  5%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/amp3dec.cpp.o
+[  6%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CameraMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CameraMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CameraMarker_tables.h
+[  6%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CannonBall.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CannonBall.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CannonBall_tables.h
+[  7%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/ampdec.cpp.o
+[  7%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Catman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Catman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Catman_tables.h
+[  7%] Building CXX object CMakeFiles/amp11lib.dir/amp11lib/ampsynth.cpp.o
+[  7%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Copier.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Copier.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Copier_tables.h
+[  7%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Counter.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Counter.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Counter_tables.h
+[  7%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CrateRider.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CrateRider.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CrateRider_tables.h
+[  8%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Cyborg.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Cyborg.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Cyborg_tables.h
+[  8%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CyborgBike.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CyborgBike.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/CyborgBike_tables.h
+[  8%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Damager.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Damager.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Damager_tables.h
+[  8%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Debris.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Debris.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Debris_tables.h
+[  8%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DestroyableArchitecture.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DestroyableArchitecture.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DestroyableArchitecture_tables.h
+[  8%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Devil.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Devil.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Devil_tables.h
+[  8%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DevilMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DevilMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DevilMarker_tables.h
+[  9%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DevilProjectile.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DevilProjectile.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DevilProjectile_tables.h
+[  9%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DoorController.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DoorController.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/DoorController_tables.h
+[  9%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Dragonman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Dragonman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Dragonman_tables.h
+[  9%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Elemental.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Elemental.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Elemental_tables.h
+[  9%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EffectMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EffectMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EffectMarker_tables.h
+[  9%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Effector.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Effector.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Effector_tables.h
+[ 10%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyBase.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyBase.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyBase_tables.h
+[ 10%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyCounter.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyCounter.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyCounter_tables.h
+[ 10%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyDive.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyDive.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyDive_tables.h
+[ 10%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyFly.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyFly.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyFly_tables.h
+[ 10%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyMarker_tables.h
+[ 10%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnvironmentBase.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnvironmentBase.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnvironmentBase_tables.h
+[ 10%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyRunInto.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyRunInto.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemyRunInto_tables.h
+[ 11%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemySpawner.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemySpawner.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnemySpawner_tables.h
+[ 11%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnvironmentMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnvironmentMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/EnvironmentMarker_tables.h
+[ 11%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Eruptor.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Eruptor.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Eruptor_tables.h
+[ 11%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Eyeman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Eyeman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Eyeman_tables.h
+[ 11%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Fish.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Fish.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Fish_tables.h
+[ 11%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Fishman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Fishman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Fishman_tables.h
+[ 12%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Flame.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Flame.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Flame_tables.h
+[ 12%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/FogMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/FogMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/FogMarker_tables.h
+[ 12%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Gizmo.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Gizmo.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Gizmo_tables.h
+[ 12%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Global.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Global.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Global_tables.h
+[ 12%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GradientMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GradientMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GradientMarker_tables.h
+[ 12%] Linking CXX shared library Debug/libamp11lib.so
+[ 13%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GravityRouter.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GravityRouter.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GravityRouter_tables.h
+[ 13%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GravityMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GravityMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/GravityMarker_tables.h
+[ 13%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/HazeMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/HazeMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/HazeMarker_tables.h
+[ 13%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Headman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Headman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Headman_tables.h
+[ 13%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/HealthItem.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/HealthItem.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/HealthItem_tables.h
+[ 13%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Huanman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Huanman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Huanman_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/KeyItem.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/KeyItem.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/KeyItem_tables.h
+[ 13%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Item.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Item.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Item_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Light.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Light.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Light_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/LightStyle.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/LightStyle.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/LightStyle_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Lightning.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Lightning.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Lightning_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mamut.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mamut.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mamut_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mamutman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mamutman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mamutman_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mantaman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mantaman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Mantaman_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MessageHolder.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MessageHolder.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MessageHolder_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MessageItem.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MessageItem.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MessageItem_tables.h
+[ 14%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MirrorMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MirrorMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MirrorMarker_tables.h
+[ 15%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Marker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Marker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Marker_tables.h
+[ 15%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelHolder.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelHolder.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelHolder_tables.h
+[ 15%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelDestruction.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelDestruction.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelDestruction_tables.h
+[ 16%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelHolder2.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelHolder2.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ModelHolder2_tables.h
+[ 16%] Built target amp11lib
+[ 16%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MovingBrush.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MovingBrush.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MovingBrush_tables.h
+[ 16%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MovingBrushMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MovingBrushMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MovingBrushMarker_tables.h
+[ 16%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MusicChanger.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MusicChanger.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MusicChanger_tables.h
+[ 16%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MusicHolder.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MusicHolder.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/MusicHolder_tables.h
+[ 17%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ParticlesHolder.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ParticlesHolder.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ParticlesHolder_tables.h
+[ 16%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Pendulum.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Pendulum.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Pendulum_tables.h
+[ 17%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/NavigationMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/NavigationMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/NavigationMarker_tables.h
+[ 17%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Pipebomb.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Pipebomb.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Pipebomb_tables.h
+[ 17%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Player.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Player.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Player_tables.h
+[ 17%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerAnimator.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerAnimator.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerAnimator_tables.h
+[ 17%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerActionMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerActionMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerActionMarker_tables.h
+[ 17%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerMarker_tables.h
+[ 18%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerView.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerView.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerView_tables.h
+[ 18%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerWeapons.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerWeapons.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerWeapons_tables.h
+[ 18%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerWeaponsEffects.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerWeaponsEffects.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PlayerWeaponsEffects_tables.h
+[ 18%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Projectile.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Projectile.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Projectile_tables.h
+[ 18%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PyramidSpaceShip.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PyramidSpaceShip.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PyramidSpaceShip_tables.h
+[ 18%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PyramidSpaceShipMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PyramidSpaceShipMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/PyramidSpaceShipMarker_tables.h
+[ 19%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Reminder.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Reminder.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Reminder_tables.h
+[ 19%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotDriving.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotDriving.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotDriving_tables.h
+[ 19%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotFixed.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotFixed.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotFixed_tables.h
+[ 19%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotFlying.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotFlying.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RobotFlying_tables.h
+[ 19%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RollingStone.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RollingStone.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/RollingStone_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Scorpman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Scorpman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Scorpman_tables.h
+[ 19%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ShipMarker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ShipMarker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/ShipMarker_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Ship.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Ship.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Ship_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/SoundHolder.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/SoundHolder.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/SoundHolder_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/StormController.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/StormController.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/StormController_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Switch.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Switch.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Switch_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Teleport.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Teleport.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Teleport_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Trigger.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Trigger.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Trigger_tables.h
+[ 20%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Twister.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Twister.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Twister_tables.h
+[ 21%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/TouchField.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/TouchField.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/TouchField_tables.h
+[ 21%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Walker.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Walker.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Walker_tables.h
+[ 21%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/VoiceHolder.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/VoiceHolder.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/VoiceHolder_tables.h
+[ 21%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Watcher.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Watcher.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Watcher_tables.h
+[ 21%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WatchPlayers.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WatchPlayers.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WatchPlayers_tables.h
+[ 21%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WeaponItem.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WeaponItem.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WeaponItem_tables.h
+[ 22%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Water.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Water.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Water_tables.h
+[ 22%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Werebull.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Werebull.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Werebull_tables.h
+[ 22%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Woman.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Woman.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/Woman_tables.h
+[ 22%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldLink.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldLink.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldLink_tables.h
+[ 22%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldBase.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldBase.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldBase_tables.h
+[ 23%] Generating /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldSettingsController.cpp, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldSettingsController.h, /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Entities/WorldSettingsController_tables.h
+[ 23%] Built target ParseEntities
+[ 23%] Building CXX object CMakeFiles/Game.dir/GameMP/Camera.cpp.o
+[ 23%] Building CXX object CMakeFiles/Shaders.dir/Shaders/AddShader.cpp.o
+[ 23%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Brushes/Brush.cpp.o
+[ 23%] Building CXX object CMakeFiles/Entities.dir/Entities/Acid.cpp.o
+[ 23%] Building CXX object CMakeFiles/Shaders.dir/Shaders/AddShaderDS.cpp.o
+[ 23%] Building CXX object CMakeFiles/Entities.dir/Entities/AirWave.cpp.o
+[ 23%] Building CXX object CMakeFiles/Game.dir/GameMP/CompMessage.cpp.o
+[ 23%] Building CXX object CMakeFiles/Shaders.dir/Shaders/BaseShader.cpp.o
+[ 23%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Brushes/BrushPolygon.cpp.o
+[ 23%] Building CXX object CMakeFiles/Entities.dir/Entities/AmmoItem.cpp.o
+[ 23%] Building CXX object CMakeFiles/Shaders.dir/Shaders/BaseShaderDS.cpp.o
+In file included from /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/GameMP/CompMessage.cpp:19:
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/GameMP/Data.h: In function 'INDEX IData::TextFitsInWidth(CDrawPort*, PIX, const CTString&)':
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/GameMP/Data.h:171:47: warning: comparison of integer expressions of different signedness: 'ULONG' {aka 'unsigned int'} and 'PIX' {aka 'int'} [-Wsign-compare]
+  171 |   while (IRender::GetTextWidth(pdp, strCheck) > pixMaxWidth) {
+      |          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~
+[ 23%] Building CXX object CMakeFiles/Game.dir/GameMP/CompModels.cpp.o
+[ 23%] Building CXX object CMakeFiles/Entities.dir/Entities/AmmoPack.cpp.o
+[ 23%] Building CXX object CMakeFiles/Shaders.dir/Shaders/BaseTransparent.cpp.o
+[ 23%] Building CXX object CMakeFiles/Entities.dir/Entities/AnimationChanger.cpp.o
+[ 24%] Building CXX object CMakeFiles/Entities.dir/Entities/AnimationHub.cpp.o
+[ 25%] Building CXX object CMakeFiles/Shaders.dir/Shaders/BaseTransparentDS.cpp.o
+[ 25%] Building CXX object CMakeFiles/Entities.dir/Entities/ArmorItem.cpp.o
+[ 25%] Building CXX object CMakeFiles/Shaders.dir/Shaders/ColorShader.cpp.o
+[ 25%] Building CXX object CMakeFiles/Entities.dir/Entities/BackgroundViewer.cpp.o
+[ 25%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Brushes/BrushSector.cpp.o
+[ 25%] Building CXX object CMakeFiles/Shaders.dir/Shaders/Common.cpp.o
+[ 25%] Building CXX object CMakeFiles/Shaders.dir/Shaders/DetailShader.cpp.o
+[ 25%] Building CXX object CMakeFiles/Entities.dir/Entities/BasicEffects.cpp.o
+[ 25%] Building CXX object CMakeFiles/Game.dir/GameMP/Computer.cpp.o
+[ 25%] Building CXX object CMakeFiles/Shaders.dir/Shaders/DisplaceShader.cpp.o
+[ 25%] Building CXX object CMakeFiles/Shaders.dir/Shaders/InvisibleShader.cpp.o
+[ 25%] Building CXX object CMakeFiles/Entities.dir/Entities/Beast.cpp.o
+[ 26%] Building CXX object CMakeFiles/Shaders.dir/Shaders/MultiLayerShader.cpp.o
+[ 27%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Entities/Entity.cpp.o
+[ 27%] Building CXX object CMakeFiles/Entities.dir/Entities/BigHead.cpp.o
+[ 27%] Building CXX object CMakeFiles/Shaders.dir/Shaders/Reflection.cpp.o
+[ 27%] Building CXX object CMakeFiles/Game.dir/GameMP/Console.cpp.o
+[ 27%] Building CXX object CMakeFiles/Entities.dir/Entities/BlendController.cpp.o
+[ 27%] Building CXX object CMakeFiles/Shaders.dir/Shaders/ReflectionDS.cpp.o
+[ 28%] Building CXX object CMakeFiles/Entities.dir/Entities/BloodSpray.cpp.o
+[ 28%] Building CXX object CMakeFiles/Shaders.dir/Shaders/ReftectionAndSpecular.cpp.o
+[ 28%] Building CXX object CMakeFiles/Entities.dir/Entities/Boneman.cpp.o
+[ 28%] Building CXX object CMakeFiles/Shaders.dir/Shaders/ReftectionAndSpecularDS.cpp.o
+[ 28%] Building CXX object CMakeFiles/Game.dir/GameMP/Controls.cpp.o
+[ 28%] Building CXX object CMakeFiles/Shaders.dir/Shaders/Specular.cpp.o
+[ 28%] Building CXX object CMakeFiles/Entities.dir/Entities/Bouncer.cpp.o
+[ 28%] Building CXX object CMakeFiles/Shaders.dir/Shaders/SpecularDS.cpp.o
+[ 29%] Building CXX object CMakeFiles/Shaders.dir/Shaders/StdH.cpp.o
+[ 29%] Building CXX object CMakeFiles/Entities.dir/Entities/Bullet.cpp.o
+[ 29%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Entities/EntityClass.cpp.o
+[ 29%] Building CXX object CMakeFiles/Shaders.dir/Shaders/Translucent.cpp.o
+[ 29%] Building CXX object CMakeFiles/Entities.dir/Entities/Camera.cpp.o
+[ 29%] Linking CXX shared library Debug/libShaders.so
+[ 29%] Built target Shaders
+[ 30%] Building CXX object CMakeFiles/Game.dir/GameMP/Game.cpp.o
+[ 30%] Building CXX object CMakeFiles/Game.dir/GameMP/LCDDrawing.cpp.o
+[ 30%] Building CXX object CMakeFiles/Entities.dir/Entities/CameraMarker.cpp.o
+[ 31%] Building CXX object CMakeFiles/Entities.dir/Entities/CannonBall.cpp.o
+[ 31%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Entities/EntityCollision.cpp.o
+[ 31%] Building CXX object CMakeFiles/Game.dir/GameMP/LoadingHook.cpp.o
+[ 31%] Building CXX object CMakeFiles/Entities.dir/Entities/Catman.cpp.o
+[ 31%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Entities/PlayerCharacter.cpp.o
+[ 31%] Building CXX object CMakeFiles/Entities.dir/Entities/Copier.cpp.o
+[ 31%] Building CXX object CMakeFiles/Game.dir/GameMP/Map.cpp.o
+[ 31%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Terrain/TerrainMisc.cpp.o
+[ 31%] Building CXX object CMakeFiles/Entities.dir/Entities/Counter.cpp.o
+[ 31%] Building CXX object CMakeFiles/Game.dir/GameMP/SessionProperties.cpp.o
+[ 31%] Building CXX object CMakeFiles/Entities.dir/Entities/CrateRider.cpp.o
+[ 31%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Terrain/TerrainRayCasting.cpp.o
+[ 31%] Building CXX object CMakeFiles/Entities.dir/Entities/CyborgBike.cpp.o
+[ 31%] Building CXX object CMakeFiles/Game.dir/GameMP/WEDInterface.cpp.o
+[ 32%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/World/WorldCSG.cpp.o
+[ 32%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/World/WorldRayCasting.cpp.o
+[ 33%] Building CXX object CMakeFiles/Entities.dir/Entities/Cyborg.cpp.o
+[ 33%] Building CXX object CMakeFiles/Entities.dir/Entities/Damager.cpp.o
+[ 34%] Linking CXX shared library Debug/libGame.so
+[ 34%] Building CXX object CMakeFiles/Entities.dir/Entities/Debris.cpp.o
+[ 34%] Built target Game
+[ 34%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/World/WorldCollision.cpp.o
+[ 34%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/World/WorldCollisionGrid.cpp.o
+[ 34%] Building CXX object CMakeFiles/Entities.dir/Entities/DestroyableArchitecture.cpp.o
+[ 34%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Math/Projection_Simple_DOUBLE.cpp.o
+[ 34%] Building CXX object CMakeFiles/Entities.dir/Entities/Devil.cpp.o
+[ 34%] Building CXX object CMakeFiles/Entities.dir/Entities/DevilMarker.cpp.o
+[ 34%] Building CXX object CMakeFiles/engine_safemath.dir/Engine/Math/Geometry_DOUBLE.cpp.o
+[ 34%] Building CXX object CMakeFiles/Entities.dir/Entities/DevilProjectile.cpp.o
+[ 35%] Linking CXX static library libengine_safemath.a
+[ 35%] Built target engine_safemath
+[ 35%] Building CXX object CMakeFiles/Engine.dir/Engine/Classes/BaseEvents.cpp.o
+[ 36%] Building CXX object CMakeFiles/Entities.dir/Entities/DoorController.cpp.o
+[ 36%] Building CXX object CMakeFiles/Entities.dir/Entities/Dragonman.cpp.o
+[ 36%] Building CXX object CMakeFiles/Entities.dir/Entities/EffectMarker.cpp.o
+[ 36%] Building CXX object CMakeFiles/Engine.dir/Engine/Classes/MovableBrushEntity.cpp.o
+[ 36%] Building CXX object CMakeFiles/Entities.dir/Entities/Effector.cpp.o
+[ 36%] Building CXX object CMakeFiles/Entities.dir/Entities/Elemental.cpp.o
+[ 36%] Building CXX object CMakeFiles/Entities.dir/Entities/EnemyBase.cpp.o
+[ 36%] Building CXX object CMakeFiles/Engine.dir/Engine/Classes/MovableEntity.cpp.o
+[ 37%] Building CXX object CMakeFiles/Entities.dir/Entities/EnemyCounter.cpp.o
+[ 37%] Building CXX object CMakeFiles/Entities.dir/Entities/EnemyDive.cpp.o
+[ 37%] Building CXX object CMakeFiles/Entities.dir/Entities/EnemyFly.cpp.o
+[ 37%] Building CXX object CMakeFiles/Entities.dir/Entities/EnemyMarker.cpp.o
+[ 37%] Building CXX object CMakeFiles/Entities.dir/Entities/EnemySpawner.cpp.o
+[ 37%] Building CXX object CMakeFiles/Entities.dir/Entities/EnemyRunInto.cpp.o
+[ 37%] Building CXX object CMakeFiles/Engine.dir/Engine/Classes/MovableModelEntity.cpp.o
+[ 38%] Building CXX object CMakeFiles/Entities.dir/Entities/EnvironmentBase.cpp.o
+[ 38%] Building CXX object CMakeFiles/Entities.dir/Entities/EnvironmentMarker.cpp.o
+[ 38%] Building CXX object CMakeFiles/Entities.dir/Entities/Eruptor.cpp.o
+[ 38%] Building CXX object CMakeFiles/Engine.dir/Engine/Classes/PlayerEntity.cpp.o
+[ 38%] Building CXX object CMakeFiles/Entities.dir/Entities/Eyeman.cpp.o
+[ 38%] Building CXX object CMakeFiles/Entities.dir/Entities/Fish.cpp.o
+[ 39%] Building CXX object CMakeFiles/Engine.dir/Engine/Engine.cpp.o
+[ 39%] Building CXX object CMakeFiles/Entities.dir/Entities/Fishman.cpp.o
+[ 39%] Building CXX object CMakeFiles/Entities.dir/Entities/Flame.cpp.o
+[ 40%] Building CXX object CMakeFiles/Entities.dir/Entities/FogMarker.cpp.o
+[ 40%] Building CXX object CMakeFiles/Entities.dir/Entities/Gizmo.cpp.o
+[ 40%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Anim.cpp.o
+[ 40%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/CRC.cpp.o
+[ 40%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/CRCTable.cpp.o
+[ 40%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Changeable.cpp.o
+[ 40%] Building CXX object CMakeFiles/Entities.dir/Entities/Global.cpp.o
+[ 40%] Building CXX object CMakeFiles/Entities.dir/Entities/GradientMarker.cpp.o
+[ 40%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Console.cpp.o
+[ 40%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Directory.cpp.o
+[ 41%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/ErrorReporting.cpp.o
+[ 41%] Building CXX object CMakeFiles/Entities.dir/Entities/GravityMarker.cpp.o
+[ 41%] Building CXX object CMakeFiles/Entities.dir/Entities/GravityRouter.cpp.o
+[ 41%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/FileName.cpp.o
+[ 42%] Building CXX object CMakeFiles/Entities.dir/Entities/HazeMarker.cpp.o
+[ 42%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Input.cpp.o
+[ 42%] Building CXX object CMakeFiles/Entities.dir/Entities/Headman.cpp.o
+[ 42%] Building CXX object CMakeFiles/Entities.dir/Entities/HealthItem.cpp.o
+[ 42%] Building CXX object CMakeFiles/Entities.dir/Entities/Huanman.cpp.o
+[ 42%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Lists.cpp.o
+[ 42%] Building CXX object CMakeFiles/Entities.dir/Entities/Item.cpp.o
+[ 42%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Memory.cpp.o
+[ 42%] Building CXX object CMakeFiles/Entities.dir/Entities/KeyItem.cpp.o
+[ 42%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Profiling.cpp.o
+[ 43%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/ProgressHook.cpp.o
+[ 44%] Building CXX object CMakeFiles/Entities.dir/Entities/Light.cpp.o
+[ 44%] Building CXX object CMakeFiles/Entities.dir/Entities/Lightning.cpp.o
+[ 44%] Building CXX object CMakeFiles/Entities.dir/Entities/LightStyle.cpp.o
+[ 44%] Building CXX object CMakeFiles/Entities.dir/Entities/Mamut.cpp.o
+[ 44%] Building CXX object CMakeFiles/Entities.dir/Entities/Mamutman.cpp.o
+[ 44%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Protection.cpp.o
+[ 44%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Relations.cpp.o
+[ 44%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/ReplaceFile.cpp.o
+[ 44%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Serial.cpp.o
+[ 44%] Building CXX object CMakeFiles/Entities.dir/Entities/Mantaman.cpp.o
+[ 45%] Building CXX object CMakeFiles/Entities.dir/Entities/Marker.cpp.o
+[ 45%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Shell.cpp.o
+[ 46%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/ShellTypes.cpp.o
+[ 46%] Building CXX object CMakeFiles/Entities.dir/Entities/MessageHolder.cpp.o
+[ 46%] Building CXX object CMakeFiles/Entities.dir/Entities/MessageItem.cpp.o
+[ 46%] Building CXX object CMakeFiles/Entities.dir/Entities/MirrorMarker.cpp.o
+[ 46%] Building CXX object CMakeFiles/Entities.dir/Entities/ModelDestruction.cpp.o
+[ 46%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Statistics.cpp.o
+[ 46%] Building CXX object CMakeFiles/Entities.dir/Entities/ModelHolder2.cpp.o
+[ 46%] Building CXX object CMakeFiles/Entities.dir/Entities/ModelHolder.cpp.o
+[ 46%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Stream.cpp.o
+[ 46%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Timer.cpp.o
+[ 47%] Building CXX object CMakeFiles/Entities.dir/Entities/MovingBrush.cpp.o
+[ 47%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Translation.cpp.o
+[ 47%] Building CXX object CMakeFiles/Entities.dir/Entities/MovingBrushMarker.cpp.o
+In file included from /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/./Engine/Base/Stream.h:28,
+                 from /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/Base/Translation.cpp:25:
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/./Engine/Templates/DynamicStackArray.h:34:10: warning: inline function 'CDynamicStackArray<Type>::CDynamicStackArray() [with Type = CTFileName]' used but never defined
+   34 |   inline CDynamicStackArray(void);
+      |          ^~~~~~~~~~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/./Engine/Templates/DynamicStackArray.h:36:10: warning: inline function 'CDynamicStackArray<Type>::~CDynamicStackArray() [with Type = CTFileName]' used but never defined
+   36 |   inline ~CDynamicStackArray(void);
+      |          ^
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/./Engine/Templates/DynamicStackArray.h:50:16: warning: inline function 'Type& CDynamicStackArray<Type>::operator[](INDEX) [with Type = CTFileName; INDEX = int]' used but never defined
+   50 |   inline Type &operator[](INDEX iObject);
+      |                ^~~~~~~~
+[ 47%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Unzip.cpp.o
+[ 47%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Updateable.cpp.o
+[ 47%] Building CXX object CMakeFiles/Entities.dir/Entities/MusicChanger.cpp.o
+[ 48%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/CTString.cpp.o
+[ 48%] Building CXX object CMakeFiles/Entities.dir/Entities/MusicHolder.cpp.o
+[ 48%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Scanner.cpp.o
+[ 48%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Parser.cpp.o
+[ 48%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/IFeel.cpp.o
+[ 48%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/iconvlite.cpp.o
+Engine/Base/Parser.y: In function 'int yyparse_engine_base_parser()':
+Engine/Base/Parser.y:1023:38: warning: comparison of integer expressions of different signedness: 'INDEX' {aka 'int'} and 'long unsigned int' [-Wsign-compare]
+[ 48%] Building CXX object CMakeFiles/Entities.dir/Entities/NavigationMarker.cpp.o
+[ 48%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Unix/UnixFileSystem.cpp.o
+[ 49%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Unix/UnixDynamicLoader.cpp.o
+[ 49%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/SDL/SDLTimer.cpp.o
+[ 49%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/SDL/SDLInput.cpp.o
+[ 49%] Building CXX object CMakeFiles/Entities.dir/Entities/ParticlesHolder.cpp.o
+[ 49%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/SDL/SDLEvents.cpp.o
+[ 50%] Building CXX object CMakeFiles/Entities.dir/Entities/Pendulum.cpp.o
+[ 50%] Building CXX object CMakeFiles/Engine.dir/Engine/Base/Unix/UnixSynchronization.cpp.o
+[ 50%] Building CXX object CMakeFiles/Engine.dir/Engine/Brushes/BrushIO.cpp.o
+[ 51%] Building CXX object CMakeFiles/Engine.dir/Engine/Brushes/BrushShadows.cpp.o
+[ 51%] Building CXX object CMakeFiles/Entities.dir/Entities/Pipebomb.cpp.o
+[ 51%] Building CXX object CMakeFiles/Engine.dir/Engine/Brushes/BrushTriangularize.cpp.o
+[ 51%] Building CXX object CMakeFiles/Engine.dir/Engine/Brushes/BrushArchive.cpp.o
+[ 51%] Building CXX object CMakeFiles/Entities.dir/Entities/PlayerActionMarker.cpp.o
+[ 51%] Building CXX object CMakeFiles/Engine.dir/Engine/Brushes/BrushImport.cpp.o
+[ 51%] Building CXX object CMakeFiles/Engine.dir/Engine/Brushes/BrushMip.cpp.o
+[ 51%] Building CXX object CMakeFiles/Entities.dir/Entities/PlayerAnimator.cpp.o
+[ 51%] Building CXX object CMakeFiles/Engine.dir/Engine/Brushes/BrushExport.cpp.o
+[ 51%] Building CXX object CMakeFiles/Engine.dir/Engine/Entities/NearestPolygon.cpp.o
+[ 52%] Building CXX object CMakeFiles/Engine.dir/Engine/Entities/EntityProperties.cpp.o
+[ 52%] Building CXX object CMakeFiles/Entities.dir/Entities/Player.cpp.o
+[ 52%] Building CXX object CMakeFiles/Engine.dir/Engine/Entities/FieldBSPTesting.cpp.o
+[ 52%] Building CXX object CMakeFiles/Entities.dir/Entities/PlayerMarker.cpp.o
+[ 52%] Building CXX object CMakeFiles/Engine.dir/Engine/Entities/EntityCopying.cpp.o
+[ 53%] Building CXX object CMakeFiles/Entities.dir/Entities/PlayerView.cpp.o
+[ 53%] Building CXX object CMakeFiles/Engine.dir/Engine/Entities/LastPositions.cpp.o
+[ 53%] Building CXX object CMakeFiles/Entities.dir/Entities/PlayerWeaponsEffects.cpp.o
+[ 53%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Projection_Isometric.cpp.o
+[ 53%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Object3D.cpp.o
+[ 54%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Projection_Parallel.cpp.o
+[ 54%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Projection_Perspective.cpp.o
+[ 54%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Float.cpp.o
+[ 54%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Object3D_CSG.cpp.o
+[ 54%] Building CXX object CMakeFiles/Entities.dir/Entities/PlayerWeapons.cpp.o
+[ 54%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Projection_Simple.cpp.o
+[ 54%] Building CXX object CMakeFiles/Entities.dir/Entities/Projectile.cpp.o
+[ 54%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Functions.cpp.o
+[ 55%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/ObjectSector.cpp.o
+[ 55%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Placement.cpp.o
+[ 55%] Building CXX object CMakeFiles/Entities.dir/Entities/PyramidSpaceShip.cpp.o
+[ 55%] Building CXX object CMakeFiles/Entities.dir/Entities/PyramidSpaceShipMarker.cpp.o
+[ 55%] Building CXX object CMakeFiles/Entities.dir/Entities/Reminder.cpp.o
+[ 56%] Building CXX object CMakeFiles/Entities.dir/Entities/RobotDriving.cpp.o
+[ 56%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/TextureMapping.cpp.o
+[ 56%] Building CXX object CMakeFiles/Entities.dir/Entities/RobotFixed.cpp.o
+[ 56%] Building CXX object CMakeFiles/Entities.dir/Entities/RobotFlying.cpp.o
+[ 56%] Building CXX object CMakeFiles/Entities.dir/Entities/RollingStone.cpp.o
+[ 56%] Building CXX object CMakeFiles/Entities.dir/Entities/Scorpman.cpp.o
+[ 56%] Building CXX object CMakeFiles/Entities.dir/Entities/Ship.cpp.o
+[ 56%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Geometry.cpp.o
+[ 56%] Building CXX object CMakeFiles/Engine.dir/Engine/Math/Projection.cpp.o
+[ 57%] Building CXX object CMakeFiles/Entities.dir/Entities/ShipMarker.cpp.o
+[ 57%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/Model.cpp.o
+[ 57%] Building CXX object CMakeFiles/Entities.dir/Entities/SoundHolder.cpp.o
+[ 57%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/RenderModel_View.cpp.o
+[ 57%] Building CXX object CMakeFiles/Entities.dir/Entities/StormController.cpp.o
+[ 57%] Building CXX object CMakeFiles/Entities.dir/Entities/Switch.cpp.o
+[ 57%] Building CXX object CMakeFiles/Entities.dir/Entities/Teleport.cpp.o
+[ 57%] Building CXX object CMakeFiles/Entities.dir/Entities/TouchField.cpp.o
+[ 58%] Building CXX object CMakeFiles/Entities.dir/Entities/Trigger.cpp.o
+[ 58%] Building CXX object CMakeFiles/Entities.dir/Entities/Twister.cpp.o
+[ 58%] Building CXX object CMakeFiles/Entities.dir/Entities/VoiceHolder.cpp.o
+[ 59%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/Normals.cpp.o
+[ 59%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/VertexGetting.cpp.o
+[ 59%] Building CXX object CMakeFiles/Entities.dir/Entities/Walker.cpp.o
+[ 59%] Building CXX object CMakeFiles/Entities.dir/Entities/Watcher.cpp.o
+[ 59%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/RenderModel.cpp.o
+[ 59%] Building CXX object CMakeFiles/Entities.dir/Entities/WatchPlayers.cpp.o
+[ 59%] Building CXX object CMakeFiles/Entities.dir/Entities/Water.cpp.o
+[ 59%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/MipMaker.cpp.o
+[ 60%] Building CXX object CMakeFiles/Entities.dir/Entities/WeaponItem.cpp.o
+[ 60%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/ModelProfile.cpp.o
+[ 60%] Building CXX object CMakeFiles/Entities.dir/Entities/Werebull.cpp.o
+[ 60%] Building CXX object CMakeFiles/Entities.dir/Entities/Woman.cpp.o
+[ 60%] Building CXX object CMakeFiles/Engine.dir/Engine/Models/RenderModel_Mask.cpp.o
+[ 60%] Building CXX object CMakeFiles/Entities.dir/Entities/WorldBase.cpp.o
+[ 61%] Building CXX object CMakeFiles/Engine.dir/Engine/Light/LayerMaker.cpp.o
+[ 61%] Building CXX object CMakeFiles/Entities.dir/Entities/WorldLink.cpp.o
+[ 61%] Building CXX object CMakeFiles/Engine.dir/Engine/Light/LayerMixer.cpp.o
+[ 61%] Building CXX object CMakeFiles/Entities.dir/Entities/WorldSettingsController.cpp.o
+[ 62%] Building CXX object CMakeFiles/Entities.dir/Entities/Common/Common.cpp.o
+[ 62%] Building CXX object CMakeFiles/Entities.dir/Entities/Common/Debris.cpp.o
+[ 62%] Building CXX object CMakeFiles/Entities.dir/Entities/Common/Particles.cpp.o
+[ 62%] Building CXX object CMakeFiles/Entities.dir/Entities/Common/Stats.cpp.o
+[ 62%] Building CXX object CMakeFiles/Entities.dir/Entities/Common/PathFinding.cpp.o
+[ 62%] Building CXX object CMakeFiles/Entities.dir/Entities/Common/HUD.cpp.o
+[ 62%] Building CXX object CMakeFiles/Engine.dir/Engine/Light/LightSource.cpp.o
+[ 62%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Adapter.cpp.o
+[ 62%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Raster.cpp.o
+[ 63%] Linking CXX shared library Debug/libEntities.so
+[ 63%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/GfxLibrary.cpp.o
+[ 82%] Built target Entities
+[ 83%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Benchmark.cpp.o
+[ 83%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/GfxProfile.cpp.o
+[ 83%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Color.cpp.o
+[ 83%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/ShadowMap.cpp.o
+[ 83%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/DepthCheck.cpp.o
+[ 83%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Texture.cpp.o
+[ 84%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/DisplayMode.cpp.o
+[ 84%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Gfx_OpenGL.cpp.o
+[ 84%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Gfx_OpenGL_Textures.cpp.o
+[ 84%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/TextureEffects.cpp.o
+[ 84%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/DrawPort.cpp.o
+[ 84%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Gfx_wrapper.cpp.o
+[ 84%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/DrawPort_Particles.cpp.o
+[ 85%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Graphics.cpp.o
+[ 85%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/ViewPort.cpp.o
+[ 85%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/DrawPort_RenderScene.cpp.o
+[ 85%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/ImageInfo.cpp.o
+[ 85%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Fog.cpp.o
+[ 85%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/MultiMonitor.cpp.o
+[ 86%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Font.cpp.o
+[ 86%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Stereo.cpp.o
+[ 86%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/Shader.cpp.o
+[ 86%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/SDL/SDLOpenGL.cpp.o
+[ 86%] Building CXX object CMakeFiles/Engine.dir/Engine/Graphics/SDL/SDLAdapter.cpp.o
+[ 86%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/ActionBuffer.cpp.o
+[ 87%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/NetworkMessage.cpp.o
+[ 87%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/Server.cpp.o
+[ 87%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/Buffer.cpp.o
+[ 87%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/NetworkProfile.cpp.o
+[ 87%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/SessionState.cpp.o
+[ 87%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/PlayerBuffer.cpp.o
+[ 87%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/MessageDispatcher.cpp.o
+[ 88%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/PlayerSource.cpp.o
+[ 88%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/Compression.cpp.o
+[ 88%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/Network.cpp.o
+[ 88%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/PlayerTarget.cpp.o
+[ 88%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/CPacket.cpp.o
+[ 88%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/ClientInterface.cpp.o
+[ 89%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/CommunicationInterface.cpp.o
+[ 89%] Building CXX object CMakeFiles/Engine.dir/Engine/Network/Diff.cpp.o
+[ 89%] Building CXX object CMakeFiles/Engine.dir/Engine/GameAgent/GameAgent.cpp.o
+[ 89%] Building CXX object CMakeFiles/Engine.dir/Engine/Terrain/ArrayHolder.cpp.o
+[ 89%] Building CXX object CMakeFiles/Engine.dir/Engine/Terrain/Terrain.cpp.o
+[ 89%] Building CXX object CMakeFiles/Engine.dir/Engine/Terrain/TerrainArchive.cpp.o
+[ 90%] Building CXX object CMakeFiles/Engine.dir/Engine/Terrain/TerrainEditing.cpp.o
+[ 90%] Building CXX object CMakeFiles/Engine.dir/Engine/Terrain/TerrainLayer.cpp.o
+[ 90%] Building CXX object CMakeFiles/Engine.dir/Engine/Terrain/TerrainRender.cpp.o
+[ 90%] Building CXX object CMakeFiles/Engine.dir/Engine/Terrain/TerrainTile.cpp.o
+[ 90%] Building CXX object CMakeFiles/Engine.dir/Engine/Rendering/Render.cpp.o
+[ 90%] Building CXX object CMakeFiles/Engine.dir/Engine/Rendering/RenderProfile.cpp.o
+[ 90%] Building CXX object CMakeFiles/Engine.dir/Engine/Rendering/SelectOnRender.cpp.o
+[ 91%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/AnimSet.cpp.o
+[ 91%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/RMRender.cpp.o
+[ 91%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/Skeleton.cpp.o
+[ 91%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/ModelInstance.cpp.o
+[ 91%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/StringTable.cpp.o
+[ 91%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/Mesh.cpp.o
+[ 92%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/RMRenderMask.cpp.o
+[ 92%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/smcPars.cpp.o
+[ 92%] Building CXX object CMakeFiles/Engine.dir/Engine/Ska/smcScan.cpp.o
+[ 92%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundDecoder.cpp.o
+[ 92%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundObject.cpp.o
+[ 92%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundLibrary.cpp.o
+[ 93%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundProfile.cpp.o
+[ 93%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundData.cpp.o
+[ 93%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/Wave.cpp.o
+[ 93%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundMixer.cpp.o
+[ 93%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CAnimSet.cpp.o
+[ 93%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CAnimData.cpp.o
+[ 93%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CEntityClass.cpp.o
+[ 94%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CMesh.cpp.o
+[ 94%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CModelData.cpp.o
+[ 94%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CSkeleton.cpp.o
+[ 94%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CSoundData.cpp.o
+[ 94%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CTextureData.cpp.o
+[ 94%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/Stock_CShader.cpp.o
+[ 95%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/NameTable_CTFileName.cpp.o
+[ 95%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/NameTable_CTranslationPair.cpp.o
+[ 95%] Building CXX object CMakeFiles/Engine.dir/Engine/Templates/BSP.cpp.o
+[ 95%] Building CXX object CMakeFiles/Engine.dir/Engine/World/PhysicsProfile.cpp.o
+[ 95%] Building CXX object CMakeFiles/Engine.dir/Engine/World/World.cpp.o
+[ 95%] Building CXX object CMakeFiles/Engine.dir/Engine/World/WorldEditingProfile.cpp.o
+[ 96%] Building CXX object CMakeFiles/Engine.dir/Engine/World/WorldIO.cpp.o
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/World/WorldIO.cpp: In member function 'void CWorld::Read_t(CTStream*)':
+/home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/Engine/World/WorldIO.cpp:163:5: error: 'CPrintF' was not declared in this scope; did you mean 'wprintf'?
+  163 |     CPrintF("CENSUS-BEGIN world='%s' file='%s'\n",
+      |     ^~~~~~~
+      |     wprintf
+make[2]: *** [CMakeFiles/Engine.dir/build.make:2443: CMakeFiles/Engine.dir/Engine/World/WorldIO.cpp.o] Error 1
+make[2]: *** Waiting for unfinished jobs....
+make[1]: *** [CMakeFiles/Makefile2:263: CMakeFiles/Engine.dir/all] Error 2
+make: *** [Makefile:136: all] Error 2

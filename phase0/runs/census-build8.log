@@ -1,0 +1,29 @@
+[  2%] Built target amp11lib
+[  3%] Built target ecc
+[ 23%] Built target ParseEntities
+[ 25%] Built target Game
+[ 28%] Built target engine_safemath
+[ 31%] Built target Shaders
+[ 70%] Built target Entities
+[ 71%] Building CXX object CMakeFiles/Engine.dir/Engine/World/WorldIO.cpp.o
+[ 71%] Linking CXX shared library Debug/libEngine.so
+[ 98%] Built target Engine
+[ 98%] Linking CXX executable DedicatedServer
+[ 98%] Linking CXX executable MakeFONT
+[ 98%] Linking CXX executable TEXConv
+[ 99%] Linking CXX executable SeriousSam
+[ 99%] Built target TEXConv
+[ 99%] Built target DedicatedServer
+[ 99%] Built target MakeFONT
+[100%] Built target SeriousSam
+Install the project...
+-- Install configuration: "Release"
+-- Installing: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/SeriousSam
+-- Up-to-date: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/libShaders.so
+-- Up-to-date: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/libGame.so
+-- Up-to-date: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/libEntities.so
+-- Installing: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/libEngine.so
+-- Installing: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/DedicatedServer
+-- Installing: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/MakeFONT
+-- Installing: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/TEXConv
+-- Up-to-date: /home/hatch/workspace/sam-3ds-port/phase0/census-build/SamTFE/Sources/../Bin/libamp11lib.so

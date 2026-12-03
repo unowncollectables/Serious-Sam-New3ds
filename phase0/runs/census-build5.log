@@ -1,0 +1,254 @@
+[  1%] Built target ecc
+[  3%] Built target amp11lib
+[ 23%] Built target ParseEntities
+[ 25%] Built target Game
+[ 28%] Built target Shaders
+[ 31%] Built target engine_safemath
+[ 70%] Built target Entities
+[ 70%] Building CXX object CMakeFiles/Engine.dir/Engine/Sound/SoundDecoder.cpp.o
+[ 70%] Linking CXX shared library Debug/libEngine.so
+[ 98%] Built target Engine
+[ 98%] Linking CXX executable DedicatedServer
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/MainWindow.cpp.o
+[ 98%] Built target DedicatedServer
+[ 98%] Linking CXX executable MakeFONT
+[ 98%] Built target MakeFONT
+[ 98%] Linking CXX executable TEXConv
+[ 98%] Built target TEXConv
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o
+[ 98%] Building CXX object CMakeFiles/SeriousSam.dir/SeriousSam/MenuPrinting.cpp.o
+[ 99%] Linking CXX executable SeriousSam
+/usr/bin/ld: /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o: in function `_start':
+(.text+0x1b): undefined reference to `main'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/LevelInfo.cpp.o: in function `FilterLevels(unsigned int)':
+LevelInfo.cpp:(.text+0x386): undefined reference to `sam_bShowAllLevels'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/LevelInfo.cpp.o: in function `LoadDemosList()':
+LevelInfo.cpp:(.text+0x86a): undefined reference to `sam_strIntroLevel'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MainWindow.cpp.o: in function `OpenMainWindowNormal(int, int)':
+MainWindow.cpp:(.text+0x132): undefined reference to `sam_bBorderLessActive'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ExitGame()':
+Menu.cpp:(.text+0x7): undefined reference to `_bRunning'
+/usr/bin/ld: Menu.cpp:(.text+0x14): undefined reference to `_bQuitScreen'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ChangeCrosshair(int)':
+Menu.cpp:(.text+0x1ce): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ChangeWeaponSelect(int)':
+Menu.cpp:(.text+0x1fe): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ChangeWeaponHide(int)':
+Menu.cpp:(.text+0x22e): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `Change3rdPerson(int)':
+Menu.cpp:(.text+0x26e): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ChangeQuotes(int)':
+Menu.cpp:(.text+0x2ae): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o:Menu.cpp:(.text+0x2ee): more undefined references to `_pGame' follow
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `FrequencyTriggerChange(int)':
+Menu.cpp:(.text+0x9d7): undefined reference to `sam_bAutoAdjustAudio'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CLevelsMenu::StartMenu()':
+Menu.cpp:(.text+0x104d): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CSinglePlayerNewMenu::StartMenu()':
+Menu.cpp:(.text+0x123d): undefined reference to `sam_bMentalActivated'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ExitAndSpawnExplorer()':
+Menu.cpp:(.text+0x18bd): undefined reference to `_bRunning'
+/usr/bin/ld: Menu.cpp:(.text+0x18ca): undefined reference to `_bQuitScreen'
+/usr/bin/ld: Menu.cpp:(.text+0x18e6): undefined reference to `_strURLToVisit'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ModLoadYes()':
+Menu.cpp:(.text+0x192b): undefined reference to `_fnmModToLoad'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `LSLoadAddon(CTFileName const&)':
+Menu.cpp:(.text+0x1969): undefined reference to `_iAddonExecState'
+/usr/bin/ld: Menu.cpp:(.text+0x1983): undefined reference to `_fnmAddonToExec'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ModConnect()':
+Menu.cpp:(.text+0x19cb): undefined reference to `_fnmModToLoad'
+/usr/bin/ld: Menu.cpp:(.text+0x19ff): undefined reference to `_strModServerJoin'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CNetworkOpenMenu::Initialize_t()':
+Menu.cpp:(.text+0x2eea): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0x2f09): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CCustomizeKeyboardMenu::FillListItems()':
+Menu.cpp:(.text+0x32e9): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CMainMenu::Initialize_t()':
+Menu.cpp:(.text+0x6790): undefined reference to `sam_strVersion'
+/usr/bin/ld: Menu.cpp:(.text+0x6815): undefined reference to `sam_strModName'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CNetworkStartMenu::Initialize_t()':
+Menu.cpp:(.text+0x7796): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0x7808): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CCustomizeAxisMenu::Initialize_t()':
+Menu.cpp:(.text+0x818b): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CSinglePlayerMenu::StartMenu()':
+Menu.cpp:(.text+0xae4f): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ControlsMenuOn()':
+Menu.cpp:(.text+0xb00f): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o:Menu.cpp:(.text+0xb0b0): more undefined references to `_pGame' follow
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `FillResolutionsList()':
+Menu.cpp:(.text+0xb5e9): undefined reference to `_pixDesktopWidth'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `UpdateVideoOptionsButtons(int)':
+Menu.cpp:(.text+0xb924): undefined reference to `sam_iVideoSetup'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `InitVideoOptionsButtons()':
+Menu.cpp:(.text+0xbd41): undefined reference to `sam_bBorderLessActive'
+/usr/bin/ld: Menu.cpp:(.text+0xbd52): undefined reference to `sam_bFullScreenActive'
+/usr/bin/ld: Menu.cpp:(.text+0xbd88): undefined reference to `sam_iDisplayAdapter'
+/usr/bin/ld: Menu.cpp:(.text+0xbdaa): undefined reference to `sam_iDisplayDepth'
+/usr/bin/ld: Menu.cpp:(.text+0xbddb): undefined reference to `sam_iAspectSizeJ'
+/usr/bin/ld: Menu.cpp:(.text+0xbde4): undefined reference to `sam_iAspectSizeI'
+/usr/bin/ld: Menu.cpp:(.text+0xbded): undefined reference to `sam_iScreenSizeI'
+/usr/bin/ld: Menu.cpp:(.text+0xbdfb): undefined reference to `sam_iVideoSetup'
+/usr/bin/ld: Menu.cpp:(.text+0xbe8b): undefined reference to `sam_bFullScreenActive'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `RevertVideoSettings()':
+Menu.cpp:(.text+0xbeab): undefined reference to `sam_bBorderLessActive'
+/usr/bin/ld: Menu.cpp:(.text+0xbeba): undefined reference to `sam_bFullScreenActive'
+/usr/bin/ld: Menu.cpp:(.text+0xbec9): undefined reference to `sam_iScreenSizeI'
+/usr/bin/ld: Menu.cpp:(.text+0xbed8): undefined reference to `sam_iScreenSizeJ'
+/usr/bin/ld: Menu.cpp:(.text+0xbee7): undefined reference to `sam_iAspectSizeI'
+/usr/bin/ld: Menu.cpp:(.text+0xbef6): undefined reference to `sam_iAspectSizeJ'
+/usr/bin/ld: Menu.cpp:(.text+0xbf05): undefined reference to `sam_iDisplayDepth'
+/usr/bin/ld: Menu.cpp:(.text+0xbf14): undefined reference to `sam_iDisplayAdapter'
+/usr/bin/ld: Menu.cpp:(.text+0xbf23): undefined reference to `sam_iGfxAPI'
+/usr/bin/ld: Menu.cpp:(.text+0xbf32): undefined reference to `sam_iVideoSetup'
+/usr/bin/ld: Menu.cpp:(.text+0xbf3f): undefined reference to `ApplyVideoMode()'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StopMenus(int)':
+Menu.cpp:(.text+0xc159): undefined reference to `bMenuActive'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartNetworkGame()':
+Menu.cpp:(.text+0xc285): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0xc386): undefined reference to `sam_bToggleConsole'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartNetworkLoadGame()':
+Menu.cpp:(.text+0xc3b9): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartSplitScreenGame()':
+Menu.cpp:(.text+0xc479): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartSplitScreenGameLoad()':
+Menu.cpp:(.text+0xc5c9): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `LSLoadSinglePlayer(CTFileName const&)':
+Menu.cpp:(.text+0xc67b): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `LSSaveAnyGame(CTFileName const&)':
+Menu.cpp:(.text+0xc72e): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o:Menu.cpp:(.text+0xc77e): more undefined references to `_pGame' follow
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartTechTest()':
+Menu.cpp:(.text+0xcba9): undefined reference to `sam_strTechTestLevel'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartDemoPlay()':
+Menu.cpp:(.text+0xce19): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `RefreshSoundFormat()':
+Menu.cpp:(.text+0xd028): undefined reference to `sam_bAutoAdjustAudio'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ApplyAudioOptions()':
+Menu.cpp:(.text+0xd1f2): undefined reference to `sam_bAutoAdjustAudio'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `MenuUpdateMouseFocus()':
+Menu.cpp:(.text+0xe41a): undefined reference to `sam_bWideScreen'
+/usr/bin/ld: Menu.cpp:(.text+0xe543): undefined reference to `pdp'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `RenderMouseCursor(CDrawPort*)':
+Menu.cpp:(.text+0xe709): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `DoMenu(CDrawPort*)':
+Menu.cpp:(.text+0xe8e7): undefined reference to `bMenuActive'
+/usr/bin/ld: Menu.cpp:(.text+0xe916): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0xeb3e): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0xecfc): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0xedc9): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0xefc0): undefined reference to `_ptoLogoODI'
+/usr/bin/ld: Menu.cpp:(.text+0xf0a0): undefined reference to `_ptoLogoCT'
+/usr/bin/ld: Menu.cpp:(.text+0xf294): undefined reference to `_ptoLogoEAX'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartSinglePlayerNewMenu()':
+Menu.cpp:(.text+0xf73d): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0xf747): undefined reference to `sam_strFirstLevel'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartTraining()':
+Menu.cpp:(.text+0xf79d): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0xf7a7): undefined reference to `sam_strTrainingLevel'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartChangePlayerMenuFromOptions()':
+Menu.cpp:(.text+0xf7fb): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartChangePlayerMenuFromSinglePlayer()':
+Menu.cpp:(.text+0xf848): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartNetworkSettingsMenu()':
+Menu.cpp:(.text+0x105cf): undefined reference to `sam_strNetworkSettings'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartSinglePlayerQuickLoadMenu()':
+Menu.cpp:(.text+0x10824): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartSinglePlayerLoadMenu()':
+Menu.cpp:(.text+0x109a1): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartSinglePlayerSaveMenu()':
+Menu.cpp:(.text+0x10af1): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartDemoSaveMenu()':
+Menu.cpp:(.text+0x11130): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartNetworkSaveMenu()':
+Menu.cpp:(.text+0x11750): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o:Menu.cpp:(.text+0x11dd0): more undefined references to `_pGame' follow
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StartMenus(char const*)':
+Menu.cpp:(.text+0x12054): undefined reference to `bMenuActive'
+/usr/bin/ld: Menu.cpp:(.text+0x12061): undefined reference to `bMenuRendering'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `StopCurrentGame()':
+Menu.cpp:(.text+0x121ab): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `LSLoadPlayerModel(CTFileName const&)':
+Menu.cpp:(.text+0x12604): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `LSLoadControls(CTFileName const&)':
+Menu.cpp:(.text+0x126a7): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `LSLoadNetSettings(CTFileName const&)':
+Menu.cpp:(.text+0x12765): undefined reference to `sam_strNetworkSettings'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `ApplyVideoOptions()':
+Menu.cpp:(.text+0x1311d): undefined reference to `sam_bBorderLessActive'
+/usr/bin/ld: Menu.cpp:(.text+0x1312c): undefined reference to `sam_bFullScreenActive'
+/usr/bin/ld: Menu.cpp:(.text+0x1313b): undefined reference to `sam_iScreenSizeI'
+/usr/bin/ld: Menu.cpp:(.text+0x1314a): undefined reference to `sam_iScreenSizeJ'
+/usr/bin/ld: Menu.cpp:(.text+0x13159): undefined reference to `sam_iAspectSizeI'
+/usr/bin/ld: Menu.cpp:(.text+0x13168): undefined reference to `sam_iAspectSizeJ'
+/usr/bin/ld: Menu.cpp:(.text+0x13177): undefined reference to `sam_iDisplayDepth'
+/usr/bin/ld: Menu.cpp:(.text+0x13186): undefined reference to `sam_iDisplayAdapter'
+/usr/bin/ld: Menu.cpp:(.text+0x13195): undefined reference to `sam_iGfxAPI'
+/usr/bin/ld: Menu.cpp:(.text+0x131ab): undefined reference to `sam_iVideoSetup'
+/usr/bin/ld: Menu.cpp:(.text+0x13267): undefined reference to `_iLastPreferences'
+/usr/bin/ld: Menu.cpp:(.text+0x132cb): undefined reference to `StartNewMode(GfxAPIType, int, int, int, int, int, DisplayDepth, int, int)'
+/usr/bin/ld: Menu.cpp:(.text+0x13313): undefined reference to `StartNewMode(GfxAPIType, int, int, int, int, int, DisplayDepth, int, int)'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `JoinNetworkGame()':
+Menu.cpp:(.text+0x13a45): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CInGameMenu::StartMenu()':
+Menu.cpp:(.text+0x14146): undefined reference to `sam_strNetworkSettings'
+/usr/bin/ld: Menu.cpp:(.text+0x14162): undefined reference to `_pGame'
+/usr/bin/ld: Menu.cpp:(.text+0x14243): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CPlayerProfileMenu::SelectPlayer(int)':
+Menu.cpp:(.text+0x14517): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CPlayerProfileMenu::StartMenu()':
+Menu.cpp:(.text+0x14b82): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CControlsMenu::ObtainActionSettings()':
+Menu.cpp:(.text+0x14c63): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o:Menu.cpp:(.text+0x14e37): more undefined references to `_pGame' follow
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CNetworkStartMenu::StartMenu()':
+Menu.cpp:(.text+0x157a0): undefined reference to `sam_bMentalActivated'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `UpdateSplitLevel(int)':
+Menu.cpp:(.text+0x15a44): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CSplitStartMenu::StartMenu()':
+Menu.cpp:(.text+0x15b4d): undefined reference to `sam_bMentalActivated'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `FindUnusedPlayer()':
+Menu.cpp:(.text+0x15cd7): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `SelectPlayersFillMenu()':
+Menu.cpp:(.text+0x15d56): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `SelectPlayersApplyMenu()':
+Menu.cpp:(.text+0x16307): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/Menu.cpp.o: in function `CLoadSaveMenu::ParseFile(CTFileName const&, CTString&) [clone .cold]':
+Menu.cpp:(.text.unlikely+0x1d81): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMenuGadget::GetCurrentColor()':
+MenuGadgets.cpp:(.text+0xf0): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o:MenuGadgets.cpp:(.text+0x446): more undefined references to `_pGame' follow
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGSlider::Render(CDrawPort*)':
+MenuGadgets.cpp:(.text+0xfe8): undefined reference to `sam_bWideScreen'
+/usr/bin/ld: MenuGadgets.cpp:(.text+0x104a): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGVarButton::Render(CDrawPort*)':
+MenuGadgets.cpp:(.text+0x154a): undefined reference to `_pGame'
+/usr/bin/ld: MenuGadgets.cpp:(.text+0x178f): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGButton::Render(CDrawPort*)':
+MenuGadgets.cpp:(.text+0x1c4c): undefined reference to `_pGame'
+/usr/bin/ld: MenuGadgets.cpp:(.text+0x1c7d): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o:MenuGadgets.cpp:(.text+0x1e8e): more undefined references to `_pGame' follow
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGModel::Render(CDrawPort*)':
+MenuGadgets.cpp:(.text+0x279e): undefined reference to `sam_fPlayerOffset'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGFileButton::Render(CDrawPort*)':
+MenuGadgets.cpp:(.text+0x2c5c): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGSlider::GetSliderBox()':
+MenuGadgets.cpp:(.text+0x335f): undefined reference to `pdp'
+/usr/bin/ld: MenuGadgets.cpp:(.text+0x338c): undefined reference to `sam_bWideScreen'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGVarButton::GetSliderBox()':
+MenuGadgets.cpp:(.text+0x355f): undefined reference to `pdp'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGServerList::OnKeyDown(int)':
+MenuGadgets.cpp:(.text+0x40f8): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGChangePlayer::SetPlayerText()':
+MenuGadgets.cpp:(.text+0x5940): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGKeyDefinition::SetBindingNames(int)':
+MenuGadgets.cpp:(.text+0x5a86): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuGadgets.cpp.o: in function `CMGKeyDefinition::DefineKey(int)':
+MenuGadgets.cpp:(.text+0x5da7): undefined reference to `_pGame'
+/usr/bin/ld: CMakeFiles/SeriousSam.dir/SeriousSam/MenuPrinting.cpp.o: in function `BoxPlayerModel()':
+MenuPrinting.cpp:(.text+0xe27): undefined reference to `sam_bWideScreen'
+collect2: error: ld returned 1 exit status
+make[2]: *** [CMakeFiles/SeriousSam.dir/build.make:278: SeriousSam] Error 1
+make[1]: *** [CMakeFiles/Makefile2:291: CMakeFiles/SeriousSam.dir/all] Error 2
+make: *** [Makefile:136: all] Error 2
