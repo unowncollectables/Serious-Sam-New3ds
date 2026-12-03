@@ -1,0 +1,9 @@
+=== Serious Sam 3DS Build 1 packaging ===
+ELF : phase1/build1/engine-build/ssam-tfe
+RSF : /home/hatch/workspace/sam-3ds-port/phase1/build1/packaging/sam3ds-build1-178.rsf (178MB profile, UniqueId 0x53A02, CTR-P-SAM2)
+built: /home/hatch/workspace/sam-3ds-port/builds/sam3ds-BUILD1-178.3dsx
+built: /home/hatch/workspace/sam-3ds-port/builds/sam3ds-BUILD1-178.cia
+-rw-rw---- 1 root nogroup 4597816 Dec  3 23:02 /home/hatch/workspace/sam-3ds-port/builds/sam3ds-BUILD1-178.3dsx
+-rw-rw---- 1 root nogroup 2752448 Dec  3 23:03 /home/hatch/workspace/sam-3ds-port/builds/sam3ds-BUILD1-178.cia
+Reminder: NO .gro data is in these packages. SE1_10b.gro is supplied
+loose alongside and goes to sdmc:/sam3ds/data/ (see sd-layout-build1.md).

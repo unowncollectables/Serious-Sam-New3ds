@@ -1,0 +1,28 @@
+--- a/SeriousSam/MainWindow.cpp
++++ b/SeriousSam/MainWindow.cpp
+@@ -245,7 +245,13 @@
+ 
+ #else
+   SDL_snprintf( achWindowTitle, sizeof (achWindowTitle), TRANS("Serious Sam (Window %dx%d)"), pixSizeI, pixSizeJ);
++#ifdef PLATFORM_3DS
++  // SDL n3ds has no GL_CreateContext: SDL_WINDOW_OPENGL makes
++  // SDL_CreateWindow return NULL. The null GFX backend needs no GL flag.
++  _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, 0);
++#else
+   _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_OPENGL);
++#endif
+   if( _hwndMain==NULL) FatalError(TRANS("Cannot open main window!"));
+   SE_UpdateWindowHandle( _hwndMain);
+   _pixLastSizeI = pixSizeI;
+@@ -282,7 +288,11 @@
+ 
+ #else
+   SDL_snprintf( achWindowTitle, sizeof (achWindowTitle), TRANS("Serious Sam (FullScreen %dx%d)"), pixSizeI, pixSizeJ);
++#ifdef PLATFORM_3DS
++  _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_FULLSCREEN);
++#else
+   _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
++#endif
+   if( _hwndMain==NULL) FatalError(TRANS("Cannot open main window!"));
+   SE_UpdateWindowHandle( _hwndMain);
+   _pixLastSizeI = pixSizeI;

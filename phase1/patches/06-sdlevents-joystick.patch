@@ -1,0 +1,11 @@
+--- a/Engine/Base/SDL/SDLEvents.cpp
++++ b/Engine/Base/SDL/SDLEvents.cpp
+@@ -87,7 +87,7 @@
+                 }
+                 break;
+ 
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+             // Allow joystick controls for menus.
+             case SDL_JOYBUTTONDOWN:
+             case SDL_JOYBUTTONUP:

@@ -38,6 +38,27 @@ any "port" is attempted. Where it stands:
   PLATFORM_3DS define branch, and an ARM build of SDL2, which has an n3ds
   backend upstream). Logs in `phase0/runs/`.
 
+## Status: Phase 1 (Dec 3, 2026) — the engine builds and links
+
+Both Phase 0 walls are down. The PLATFORM_3DS branch is implemented in the
+engine's CMake plumbing, and upstream SDL2 (release-2.32.10, n3ds backend)
+is built for ARM11 (`phase1/sdl2-build-recipe.md`). The full engine —
+Engine + EntitiesMP + GameMP + the game executable — **cross-compiles and
+links for the New 3DS**: a 4.83 MB ARM image on the 178 MB profile.
+
+- **Build 1** packages that engine with the startup-glue patch set
+  (game root on the SD data folder, null/GAT_NONE graphics backend, menu
+  input mapping, engine log at `sdmc:/sam3ds/build1.log`) and awaits its
+  hardware verdict: does it reach the main menu on a real New 3DS?
+  Record: `phase1/work-log.md`; test card: `phase1/build1/packaging/`.
+- All changes to the upstream engine tree are preserved as patches
+  (`phase1/fgs-working-tree.patch`, plus the six startup patches in
+  `phase1/patches/`) — the tree itself is not vendored, per the rule above.
+- Known compromises are logged, not hidden: the compile journal
+  (`phase1/lane1-compile-journal.md`) lists every fix and the one TLS
+  fallback; the startup analysis (`phase1/startup-glue.md`) maps the boot
+  path with file:line evidence.
+
 ## What's here
 
 - `docs/full-plan.md` — the full implementation plan.

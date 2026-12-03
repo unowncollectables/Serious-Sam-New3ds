@@ -1,0 +1,170 @@
+--- a/SeriousSam/SeriousSam.cpp
++++ b/SeriousSam/SeriousSam.cpp
+@@ -28,6 +28,10 @@
+ extern "C" unsigned int _newlib_heap_size_user = 256 * 1024 * 1024;
+ #endif
+ 
++#ifdef PLATFORM_3DS
++#include <unistd.h>  // chdir()
++#endif
++
+ // !!! FIXME: rcg01082002 Do something with these.
+ #ifdef PLATFORM_UNIX
+   #include <Engine/Base/SDL/SDLEvents.h>
+@@ -77,11 +81,20 @@
+ 
+ // display mode settings
+ INDEX sam_bFullScreenActive = TRUE;
++#ifdef PLATFORM_3DS
++INDEX sam_iScreenSizeI = 400;  // n3ds top screen width
++INDEX sam_iScreenSizeJ = 240;  // n3ds top screen height
++#else
+ INDEX sam_iScreenSizeI = 640;  // current size of the window
+ INDEX sam_iScreenSizeJ = 480;  // current size of the window
++#endif
+ INDEX sam_iDisplayDepth  = 0;  // 0==default, 1==16bit, 2==32bit
+-INDEX sam_iDisplayAdapter = 0; 
++INDEX sam_iDisplayAdapter = 0;
++#ifdef PLATFORM_3DS
++INDEX sam_iGfxAPI = -1;        // -1==GAT_NONE (null GFX backend; SDL n3ds has no OpenGL)
++#else
+ INDEX sam_iGfxAPI = 0;         // 0==OpenGL
++#endif
+ INDEX sam_bFirstStarted = TRUE;
+ FLOAT sam_tmDisplayModeReport = 5.0f;
+ INDEX sam_bShowAllLevels = FALSE;
+@@ -421,10 +434,19 @@
+ #endif
+ }
+ 
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
++
++// raw joystick index of the START button (always translated, even
++// outside menus, so it can toggle the menu / leave the quit screen)
+ #ifdef PLATFORM_PSVITA
++#define JOYBTN_START 11
++#else
++#define JOYBTN_START 3   // libctru KEY_START bit position
++#endif
+ 
+ static WPARAM JoyButtonToMenuKey(const WPARAM wKey)
+ {
++#ifdef PLATFORM_PSVITA
+   static const WPARAM _awJoyMap[] = {
+     /*  0 TRIANGLE */ SDLK_BACKSPACE,
+     /*  1 CIRCLE   */ SDLK_ESCAPE,
+@@ -439,6 +461,22 @@
+     /* 10 SELECT   */ SDLK_F1,
+     /* 11 START    */ SDLK_ESCAPE,
+   };
++#else  // PLATFORM_3DS: index == libctru HID bit position (SDL n3ds joystick driver)
++  static const WPARAM _awJoyMap[] = {
++    /*  0 A        */ SDLK_RETURN,
++    /*  1 B        */ SDLK_ESCAPE,
++    /*  2 SELECT   */ SDLK_F1,
++    /*  3 START    */ SDLK_ESCAPE,
++    /*  4 D-RIGHT  */ SDLK_RIGHT,
++    /*  5 D-LEFT   */ SDLK_LEFT,
++    /*  6 D-UP     */ SDLK_UP,
++    /*  7 D-DOWN   */ SDLK_DOWN,
++    /*  8 R        */ SDLK_F24,
++    /*  9 L        */ SDLK_F23,
++    /* 10 X        */ SDLK_BACKSPACE,
++    /* 11 Y        */ SDLK_UNKNOWN,
++  };
++#endif
+ 
+   if( wKey < ARRAYCOUNT(_awJoyMap) )
+     return _awJoyMap[wKey];
+@@ -459,7 +497,7 @@
+   // if this is a joystick message, translate it to keyboard message if controlling GUI, or if it translates to ESC
+   if (msg.message == WM_JOYBUTTONDOWN || msg.message == WM_JOYBUTTONUP) {
+     const WPARAM wTranslated = JoyButtonToMenuKey(msg.wParam);
+-    if (bMenuActive || bComputerOn || msg.wParam == 11 || (_pGame && _pGame->gm_csConsoleState!=CS_OFF)) {
++    if (bMenuActive || bComputerOn || msg.wParam == JOYBTN_START || (_pGame && _pGame->gm_csConsoleState!=CS_OFF)) {
+       // in normal menus enter is enter, but in the computer it acts as left mouse
+       if (bComputerOn && wTranslated == VK_RETURN) {
+         msg.message = (msg.message == WM_JOYBUTTONDOWN) ? WM_LBUTTONDOWN : WM_LBUTTONUP;
+@@ -571,6 +609,16 @@
+   vglInitExtended( iVglMemFfp, 960, 544, iVglMemThresh, SCE_GXM_MULTISAMPLE_NONE );
+ #endif
+ 
++#ifdef PLATFORM_3DS
++  // Engine root is sdmc:/sam3ds/data/ (see the PLATFORM_3DS branch in
++  // Engine/Base/Unix/UnixFileSystem.cpp). chdir there as insurance for
++  // raw relative opens that bypass the stream layer (splash.bmp, ...).
++  chdir("sdmc:/sam3ds/data");
++  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
++  // i.e. sdmc:/sam3ds/build1.log with the 3DS user dir.
++  _strLogFile = "build1";
++#endif
++
+ #ifdef PLATFORM_UNIX
+   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) == -1)
+     FatalError("SDL_Init(VIDEO|AUDIO) failed. Reason: [%s].", SDL_GetError());
+@@ -1026,7 +1074,7 @@
+       if(msg.message==WM_LBUTTONDOWN||
+          msg.message==WM_RBUTTONDOWN||
+          msg.message==WM_KEYDOWN
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+          ||msg.message==WM_JOYBUTTONDOWN
+ #endif
+         ) {
+@@ -1062,7 +1110,7 @@
+     // while there are any messages in the message queue
+     MSG msg;
+     while( PeekMessage( &msg, NULL, 0, 0, PM_REMOVE)) {
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+       // snoop through joystick events and use them to control the menus, if any are up
+       JoyMenuEvent(msg);
+ #endif
+@@ -1678,13 +1726,23 @@
+     if( eGfxAPI==GAT_D3D) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
+ #endif // SE1_D3D
+     bSuccess = _pGfx->SetDisplayMode( eGfxAPI, iAdapter, pixSizeI, pixSizeJ, eColorDepth);
++#ifdef PLATFORM_3DS
++    // stock code opens the window only for GAT_OGL/GAT_D3D; with GAT_NONE
++    // _hwndMain would stay NULL and CreateWindowCanvas(NULL) reads garbage.
++    if( bSuccess && (eGfxAPI==GAT_OGL || eGfxAPI==GAT_NONE)) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
++#else
+     if( bSuccess && eGfxAPI==GAT_OGL) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
++#endif
+   } else {
+ #ifdef SE1_D3D
+     if( eGfxAPI==GAT_D3D) OpenMainWindowNormal( pixSizeI, pixSizeJ);
+ #endif // SE1_D3D
+     bSuccess = _pGfx->ResetDisplayMode( eGfxAPI);
++#ifdef PLATFORM_3DS
++    if( bSuccess && (eGfxAPI==GAT_OGL || eGfxAPI==GAT_NONE)) OpenMainWindowNormal( pixSizeI, pixSizeJ);
++#else
+     if( bSuccess && eGfxAPI==GAT_OGL) OpenMainWindowNormal( pixSizeI, pixSizeJ);
++#endif
+ #ifdef SE1_D3D
+     if( bSuccess && eGfxAPI==GAT_D3D) ResetMainWindowNormal();
+ #endif // SE1_D3D
+@@ -1728,7 +1786,13 @@
+     _pGame->EnableLoadingHook(pdp);
+ 
+     // if the mode is not working, or is not accelerated
++#ifdef PLATFORM_3DS
++    // GAT_NONE never sets GLF_HASACCELERATION (it has no driver); on 3DS
++    // the null backend is the intended mode, not a failure.
++    if( !bSuccess || (eGfxAPI!=GAT_NONE && !_pGfx->IsCurrentModeAccelerated()))
++#else
+     if( !bSuccess || !_pGfx->IsCurrentModeAccelerated())
++#endif
+     { // report error
+       CPrintF( TRANS("This mode does not support hardware acceleration.\n"));
+       // destroy canvas if existing
+@@ -1767,6 +1831,9 @@
+ // list of possible display modes for recovery 
+ const INDEX aDefaultModes[][3] =
+ { // color, API, adapter
++#ifdef PLATFORM_3DS
++  { DD_DEFAULT, GAT_NONE, 0},  // 3DS: the null backend IS the primary mode
++#endif
+   { DD_DEFAULT, GAT_OGL, 0},
+   { DD_16BIT,   GAT_OGL, 0},
+   { DD_16BIT,   GAT_OGL, 1}, // 3dfx Voodoo2

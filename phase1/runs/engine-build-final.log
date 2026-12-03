@@ -1,0 +1,319 @@
+[ 20%] Built target ParseEntities
+[ 23%] Built target engine_safemath
+[ 25%] Built target Game
+[ 29%] Built target Shaders
+[ 69%] Built target Entities
+[ 69%] Building CXX object CMakeFiles/ssam.dir/Engine/Base/SDL/SDLEvents.cpp.obj
+[ 69%] Building CXX object CMakeFiles/ssam.dir/Engine/Base/Console.cpp.obj
+[ 70%] Building CXX object CMakeFiles/ssam.dir/Engine/Base/Unix/UnixFileSystem.cpp.obj
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Types.h:26,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/Engine/Base/SDL/SDLEvents.cpp:5:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Base.h:70:4: warning: #warning "UNKNOWN PLATFORM IDENTIFIED!!!!" [-Wcpp]
+   70 |   #warning "UNKNOWN PLATFORM IDENTIFIED!!!!"
+      |    ^~~~~~~
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:22,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/Engine/Base/Unix/UnixFileSystem.cpp:18:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Base.h:70:4: warning: #warning "UNKNOWN PLATFORM IDENTIFIED!!!!" [-Wcpp]
+   70 |   #warning "UNKNOWN PLATFORM IDENTIFIED!!!!"
+      |    ^~~~~~~
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Types.h:26,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/StdH.h:51,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/Engine/Base/Console.cpp:16:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Base.h:70:4: warning: #warning "UNKNOWN PLATFORM IDENTIFIED!!!!" [-Wcpp]
+   70 |   #warning "UNKNOWN PLATFORM IDENTIFIED!!!!"
+      |    ^~~~~~~
+[ 70%] Building CXX object CMakeFiles/ssam.dir/Engine/Graphics/GfxLibrary.cpp.obj
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:74:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   39 |   inline FixInt<iInt, iFrac>(void) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   41 |   inline FixInt<iInt, iFrac>(const FixInt<iInt, iFrac> &x) { slHolder = x.slHolder; };
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   43 |   inline FixInt<iInt, iFrac>(SLONG sl) : slHolder(sl<<iFrac) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   44 |   inline FixInt<iInt, iFrac>(ULONG ul) : slHolder((SLONG)(ul<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   45 |   inline FixInt<iInt, iFrac>(SWORD sw) : slHolder((SLONG)(sw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   46 |   inline FixInt<iInt, iFrac>(UWORD uw) : slHolder((SLONG)(uw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   47 |   inline FixInt<iInt, iFrac>(SBYTE sb) : slHolder((SLONG)(sb<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   48 |   inline FixInt<iInt, iFrac>(UBYTE ub) : slHolder((SLONG)(ub<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   57 |   inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   58 |   inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   61 |   inline FixInt<iInt, iFrac>(float f)  : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   62 |   inline FixInt<iInt, iFrac>(double f) : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   64 |   inline FixInt<iInt, iFrac>(SLONG slNewHolder, int iDummy) : slHolder(slNewHolder) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: note: remove the '< >'
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Types.h:26,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/StdH.h:51,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/Engine/Graphics/GfxLibrary.cpp:16:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Base.h:70:4: warning: #warning "UNKNOWN PLATFORM IDENTIFIED!!!!" [-Wcpp]
+   70 |   #warning "UNKNOWN PLATFORM IDENTIFIED!!!!"
+      |    ^~~~~~~
+[ 70%] Building CXX object CMakeFiles/ssam.dir/SeriousSam/SeriousSam.cpp.obj
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:22,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./SeriousSam/StdH.h:23,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/SeriousSam/SeriousSam.cpp:16:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Base.h:70:4: warning: #warning "UNKNOWN PLATFORM IDENTIFIED!!!!" [-Wcpp]
+   70 |   #warning "UNKNOWN PLATFORM IDENTIFIED!!!!"
+      |    ^~~~~~~
+[ 70%] Building CXX object CMakeFiles/ssam.dir/SeriousSam/GLSettings.cpp.obj
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:22,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./SeriousSam/StdH.h:23,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/SeriousSam/GLSettings.cpp:16:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Base.h:70:4: warning: #warning "UNKNOWN PLATFORM IDENTIFIED!!!!" [-Wcpp]
+   70 |   #warning "UNKNOWN PLATFORM IDENTIFIED!!!!"
+      |    ^~~~~~~
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:74:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   39 |   inline FixInt<iInt, iFrac>(void) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   41 |   inline FixInt<iInt, iFrac>(const FixInt<iInt, iFrac> &x) { slHolder = x.slHolder; };
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   43 |   inline FixInt<iInt, iFrac>(SLONG sl) : slHolder(sl<<iFrac) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   44 |   inline FixInt<iInt, iFrac>(ULONG ul) : slHolder((SLONG)(ul<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   45 |   inline FixInt<iInt, iFrac>(SWORD sw) : slHolder((SLONG)(sw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   46 |   inline FixInt<iInt, iFrac>(UWORD uw) : slHolder((SLONG)(uw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   47 |   inline FixInt<iInt, iFrac>(SBYTE sb) : slHolder((SLONG)(sb<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   48 |   inline FixInt<iInt, iFrac>(UBYTE ub) : slHolder((SLONG)(ub<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   57 |   inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   58 |   inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   61 |   inline FixInt<iInt, iFrac>(float f)  : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   62 |   inline FixInt<iInt, iFrac>(double f) : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   64 |   inline FixInt<iInt, iFrac>(SLONG slNewHolder, int iDummy) : slHolder(slNewHolder) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: note: remove the '< >'
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:74:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   39 |   inline FixInt<iInt, iFrac>(void) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   41 |   inline FixInt<iInt, iFrac>(const FixInt<iInt, iFrac> &x) { slHolder = x.slHolder; };
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   43 |   inline FixInt<iInt, iFrac>(SLONG sl) : slHolder(sl<<iFrac) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   44 |   inline FixInt<iInt, iFrac>(ULONG ul) : slHolder((SLONG)(ul<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   45 |   inline FixInt<iInt, iFrac>(SWORD sw) : slHolder((SLONG)(sw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   46 |   inline FixInt<iInt, iFrac>(UWORD uw) : slHolder((SLONG)(uw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   47 |   inline FixInt<iInt, iFrac>(SBYTE sb) : slHolder((SLONG)(sb<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   48 |   inline FixInt<iInt, iFrac>(UBYTE ub) : slHolder((SLONG)(ub<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   57 |   inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   58 |   inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   61 |   inline FixInt<iInt, iFrac>(float f)  : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   62 |   inline FixInt<iInt, iFrac>(double f) : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   64 |   inline FixInt<iInt, iFrac>(SLONG slNewHolder, int iDummy) : slHolder(slNewHolder) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: note: remove the '< >'
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./SeriousSam/StdH.h:26:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h: In constructor 'CLocalPlayer::CLocalPlayer()':
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:139:18: warning: 'CLocalPlayer::lp_pplsPlayerSource' will be initialized after [-Wreorder]
+  139 |   CPlayerSource *lp_pplsPlayerSource;
+      |                  ^~~~~~~~~~~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:137:8: warning:   'BOOL CLocalPlayer::lp_bActive' [-Wreorder]
+  137 |   BOOL lp_bActive;
+      |        ^~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:142:3: warning:   when initialized here [-Wreorder]
+  142 |   CLocalPlayer(void): lp_pplsPlayerSource(NULL), lp_bActive(FALSE)
+      |   ^~~~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/SeriousSam/SeriousSam.cpp: In function 'int SubMain(HINSTANCE, HINSTANCE, LPSTR, int)':
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/SeriousSam/SeriousSam.cpp:1351:72: warning: suggest parentheses around '&&' within '||' [-Wparentheses]
+ 1351 |       BOOL bConsoleKey = sam_bToggleConsole || msg.message==WM_KEYDOWN &&
+      |                                                ~~~~~~~~~~~~~~~~~~~~~~~~^~
+ 1352 |             // !!! FIXME: rcg11162001 This sucks.
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                       
+ 1353 |             // FIXME: DG: we could use SDL_SCANCODE_GRAVE ?
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~             
+ 1354 |         #ifdef PLATFORM_UNIX
+      |         ~~~~~~~~~~~~~~~~~~~~                                            
+ 1355 |         (msg.wParam == SDLK_BACKQUOTE
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                                   
+ 1356 |         #else
+      |         ~~~~~                                                           
+ 1357 |         (MapVirtualKey(msg.wParam, 0)==41 // scan code for '~'
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~          
+ 1358 |         #endif
+      |         ~~~~~~                                                          
+ 1359 |         || msg.wParam==VK_F1 || (msg.wParam==VK_ESCAPE && _iAddonExecState==3));
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./SeriousSam/StdH.h:26:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h: In constructor 'CLocalPlayer::CLocalPlayer()':
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:139:18: warning: 'CLocalPlayer::lp_pplsPlayerSource' will be initialized after [-Wreorder]
+  139 |   CPlayerSource *lp_pplsPlayerSource;
+      |                  ^~~~~~~~~~~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:137:8: warning:   'BOOL CLocalPlayer::lp_bActive' [-Wreorder]
+  137 |   BOOL lp_bActive;
+      |        ^~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:142:3: warning:   when initialized here [-Wreorder]
+  142 |   CLocalPlayer(void): lp_pplsPlayerSource(NULL), lp_bActive(FALSE)
+      |   ^~~~~~~~~~~~
+[ 70%] Building CXX object CMakeFiles/ssam.dir/SeriousSam/MainWindow.cpp.obj
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:22,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./SeriousSam/StdH.h:23,
+                 from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/SeriousSam/MainWindow.cpp:16:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Base/Base.h:70:4: warning: #warning "UNKNOWN PLATFORM IDENTIFIED!!!!" [-Wcpp]
+   70 |   #warning "UNKNOWN PLATFORM IDENTIFIED!!!!"
+      |    ^~~~~~~
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Engine.h:74:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   39 |   inline FixInt<iInt, iFrac>(void) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:39:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   41 |   inline FixInt<iInt, iFrac>(const FixInt<iInt, iFrac> &x) { slHolder = x.slHolder; };
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:41:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   43 |   inline FixInt<iInt, iFrac>(SLONG sl) : slHolder(sl<<iFrac) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:43:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   44 |   inline FixInt<iInt, iFrac>(ULONG ul) : slHolder((SLONG)(ul<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:44:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   45 |   inline FixInt<iInt, iFrac>(SWORD sw) : slHolder((SLONG)(sw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:45:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   46 |   inline FixInt<iInt, iFrac>(UWORD uw) : slHolder((SLONG)(uw<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:46:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   47 |   inline FixInt<iInt, iFrac>(SBYTE sb) : slHolder((SLONG)(sb<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:47:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   48 |   inline FixInt<iInt, iFrac>(UBYTE ub) : slHolder((SLONG)(ub<<iFrac)) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:48:30: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   57 |   inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:57:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   58 |   inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:58:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   61 |   inline FixInt<iInt, iFrac>(float f)  : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:61:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   62 |   inline FixInt<iInt, iFrac>(double f) : slHolder((SLONG)(f*(1L<<iFrac))) {};
+      |                             ^
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:62:29: note: remove the '< >'
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: warning: template-id not allowed for constructor in C++20 [-Wtemplate-id-cdtor]
+   64 |   inline FixInt<iInt, iFrac>(SLONG slNewHolder, int iDummy) : slHolder(slNewHolder) {};
+      |                              ^~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./Engine/Math/FixInt.h:64:30: note: remove the '< >'
+In file included from /home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./SeriousSam/StdH.h:26:
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h: In constructor 'CLocalPlayer::CLocalPlayer()':
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:139:18: warning: 'CLocalPlayer::lp_pplsPlayerSource' will be initialized after [-Wreorder]
+  139 |   CPlayerSource *lp_pplsPlayerSource;
+      |                  ^~~~~~~~~~~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:137:8: warning:   'BOOL CLocalPlayer::lp_bActive' [-Wreorder]
+  137 |   BOOL lp_bActive;
+      |        ^~~~~~~~~~
+/home/hatch/workspace/sam-3ds-port/repo/fgs-psvita/Sources/./GameMP/Game.h:142:3: warning:   when initialized here [-Wreorder]
+  142 |   CLocalPlayer(void): lp_pplsPlayerSource(NULL), lp_bActive(FALSE)
+      |   ^~~~~~~~~~~~
+[ 71%] Linking CXX executable ssam-tfe
+[100%] Built target ssam

@@ -1,0 +1,15 @@
+--- a/Engine/Base/Unix/UnixFileSystem.cpp
++++ b/Engine/Base/Unix/UnixFileSystem.cpp
+@@ -86,6 +86,12 @@
+     userDir = SDL_strdup("ux0:/data/ssam_tse/");
+     exePath = SDL_strdup("ux0:/data/ssam_tse/Bin/ssam");
+     #endif
++#elif defined(PLATFORM_3DS)
++    // SDL_GetBasePath() returns "romfs:/" on n3ds, which is NOT the game
++    // root. Feed the engine the SD-card layout instead (Build 0 layout):
++    // data root sdmc:/sam3ds/data/, user dir sdmc:/sam3ds/.
++    userDir = SDL_strdup("sdmc:/sam3ds/");
++    exePath = SDL_strdup("sdmc:/sam3ds/data/Bin/ssam");
+ #else
+     exePath = SDL_GetBasePath();
+     userDir = SDL_GetPrefPath("Serious Engine", gamename);

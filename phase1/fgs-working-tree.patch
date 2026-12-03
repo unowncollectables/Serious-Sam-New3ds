@@ -1,0 +1,699 @@
+diff --git a/Sources/CMakeLists.txt b/Sources/CMakeLists.txt
+index b275985..b33ed42 100755
+--- a/Sources/CMakeLists.txt
++++ b/Sources/CMakeLists.txt
+@@ -11,6 +11,7 @@ option(USE_CCACHE "Set to ON to use ccache if present in the system" ${USE_CCACH
+ 
+ option(STATIC_GAMELIBS "Link Game/Entities/Shaders libs into the main ELF" Off)
+ option(STATIC_LIBVORBIS "Link libvorbis/libogg into the main ELF" On)
++option(N3DS "Compile for Nintendo 3DS (devkitARM/libctru)" FALSE)
+ 
+ # fallback for cmake versions without add_compile_options # RAKE! Borrowed from dhewm3 project
+ if(NOT COMMAND add_compile_options)
+@@ -43,6 +44,20 @@ if(VITA)
+     set(USE_ASM FALSE)
+ endif()
+ 
++if(N3DS)
++    # SAM3DS: New 3DS — no dynamic loading on device; everything static,
++    # portable C only (x86 asm paths are meaningless on ARM11).
++    set(STATIC_GAMELIBS TRUE)
++    set(STATIC_LIBVORBIS TRUE)
++    set(USE_ASM FALSE)
++    # SAM3DS: devkitPro portlibs ships no float libvorbis for 3DS — only
++    # Tremor (libvorbisidec, integer decoder, in portlibs). The engine has
++    # a first-class USE_TREMOR path (tremor/ivorbisfile.h, tremor ov_read
++    # signature), and integer decode suits ARM11. Cache-FORCE because the
++    # option() declaration for USE_TREMOR comes later in this file.
++    set(USE_TREMOR TRUE CACHE BOOL "Use Tremor instead of Vorbis" FORCE)
++endif()
++
+ if(STATIC_GAMELIBS)
+     add_definitions(-DSTATIC_GAMELIBS=1)
+ endif()
+@@ -120,11 +135,17 @@ if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_CO
+ 		# on the vita we only want fPIC on shared libraries
+ 		add_compile_options(-fPIC)
+ 	endif()
+-	if(NOT PANDORA AND NOT PYRA AND NOT VITA AND NOT (MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
++	if(NOT PANDORA AND NOT PYRA AND NOT VITA AND NOT (MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64") AND NOT (CMAKE_SYSTEM_PROCESSOR MATCHES "^arm"))
++		# SAM3DS: -march=native is meaningless/harmful when cross-compiling
++		# for ARM (New 3DS); the toolchain file supplies the arch flags.
+ 		add_compile_options(-march=native)
+ 	endif()
+ 	if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm.*")
+-		if(PYRA)
++		if(N3DS)
++		# SAM3DS: ARM11 MPCore has VFPv2 and no NEON; the toolchain file
++		# supplies the arch flags (-march=armv6k -mfloat-abi=hard).
++		add_compile_options(-fsigned-char)
++		elseif(PYRA)
+ 		add_compile_options(-mfpu=neon-vfpv4)
+ 		add_compile_options(-mcpu=cortex-a15)
+ 		add_compile_options(-mfloat-abi=hard)
+@@ -227,6 +248,15 @@ if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_CO
+     		add_definitions(-DPRAGMA_ONCE=1)
+     		add_compile_options(-fno-short-enums -fno-optimize-sibling-calls)
+     		list(APPEND ADDITIONAL_ENGINE_SRCS Engine/Base/PSVita/PSVitaInput.cpp)
++    elseif(N3DS)
++    		# SAM3DS: PLATFORM_UNIX is what makes Engine/Base/Types.h map
++    		# the MSVC types (__int64/__uint64, WINAPI, stricmp, ...) —
++    		# without it the build dies in the __int64 cascade.
++    		add_definitions(-DPLATFORM_UNIX=1)
++    		add_definitions(-DPLATFORM_3DS=1)
++    		add_definitions(-D_FILE_OFFSET_BITS=64)
++    		add_definitions(-D_LARGEFILE_SOURCE=1)
++    		add_definitions(-DPRAGMA_ONCE=1)
+ 	endif()
+ 	
+         if(MACOSX OR LINUX OR FREEBSD)
+@@ -761,6 +791,12 @@ if(USE_SINGLE_THREAD)
+  set(SYNCHRO_SRCS
+     Engine/Base/NullSynchronization.cpp  # single threaded.
+  )
++elseif(N3DS)
++ # SAM3DS: devkitPro's 3DS libc has no pthread; SDL's n3ds backend supplies
++ # mutexes/threads over libctru, so use the engine's SDL synchronization.
++ set(SYNCHRO_SRCS
++    Engine/Base/SDL/SDLSynchronization.cpp
++ )
+ else()
+  #!! TODO Win32/Linux case
+  set(SYNCHRO_SRCS
+@@ -1010,7 +1046,14 @@ if(STATIC_GAMELIBS)
+     target_link_libraries(ssam -Wl,--whole-archive ${ENTITIESMPLIB} ${GAMEMPLIB} ${SHADERSLIB} -Wl,--no-whole-archive)
+ endif()
+ if(STATIC_LIBVORBIS)
+-    target_link_libraries(ssam vorbisfile vorbis ogg)
++    if(N3DS)
++        # SAM3DS: Tremor replaces the vorbisfile/vorbis pair, but its
++        # vorbisfile.c still consumes libogg (ogg_stream_*/ogg_sync_*/
++        # oggpack_*), which portlibs provides — so: vorbisidec + ogg.
++        target_link_libraries(ssam vorbisidec ogg)
++    else()
++        target_link_libraries(ssam vorbisfile vorbis ogg)
++    endif()
+ endif()
+ target_link_libraries(ssam engine_safemath)
+ add_dependencies(ssam ParseEntities)
+@@ -1117,6 +1160,38 @@ if(VITA)
+     )
+ endif()
+ 
++if(N3DS)
++    # SAM3DS: link the New 3DS executable. SDL2 is our own ARM11 build of
++    # upstream SDL2 (n3ds backend); SAM3DS_SDL2_PREFIX points at its install
++    # tree (lib/libSDL2.a, include/SDL2). Its headers must win over the
++    # bundled External/SDL2 headers, hence BEFORE.
++    set(SAM3DS_SDL2_PREFIX "${CMAKE_SOURCE_DIR}/../../../tools/SDL2-3ds-install"
++        CACHE PATH "Install prefix of the ARM11 SDL2 build for 3DS")
++    include_directories(BEFORE "${SAM3DS_SDL2_PREFIX}/include/SDL2")
++    # SAM3DS: libctru ships the BSD-socket compatibility headers the
++    # PLATFORM_UNIX network code includes (<netdb.h>, <sys/socket.h>,
++    # <netinet/in.h>, <arpa/inet.h>), but nothing put its include dir on
++    # the compile line (3dsx.specs only affects the link). DEVKITPRO is
++    # set by the toolchain file.
++    include_directories("${DEVKITPRO}/libctru/include")
++    # SAM3DS: the toolchain adds no -L paths and 3dsx.specs does not add
++    # any either, so -lctru/-lz/-lvorbisidec were unfindable at link time.
++    target_link_directories(ssam PRIVATE
++        "${DEVKITPRO}/libctru/lib"
++        "${DEVKITPRO}/portlibs/3ds/lib"
++    )
++    set_target_properties(ssam PROPERTIES LINK_FLAGS "-specs=3dsx.specs")
++    target_link_libraries(ssam
++        # SAM3DS: libSDL2main.a provides the n3ds main() shim that calls
++        # SDL_main; without it the link dies on undefined `main`.
++        "${SAM3DS_SDL2_PREFIX}/lib/libSDL2main.a"
++        "${SAM3DS_SDL2_PREFIX}/lib/libSDL2.a"
++        "z"
++        "ctru"
++        "m"
++    )
++endif()
++
+ if(TFE)
+     if(NOT VITA)
+         set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
+diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
+index ee6e516..f82072f 100644
+--- a/Sources/Engine/Base/Console.cpp
++++ b/Sources/Engine/Base/Console.cpp
+@@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
+     FatalError("%s", strerror(errno));
+   }
+ 
++#ifdef PLATFORM_3DS
++  // print the build banner as line 1 of the log (house style)
++  CPrintF("Serious Sam 3DS Build 1\n");
++#else
+   // print one dummy line on start
+   CPrintF("\n");
++#endif
+ }
+ 
+ // Get current console buffer.
+diff --git a/Sources/Engine/Base/ParsingSymbols.h b/Sources/Engine/Base/ParsingSymbols.h
+index b8bda82..cd67ac6 100644
+--- a/Sources/Engine/Base/ParsingSymbols.h
++++ b/Sources/Engine/Base/ParsingSymbols.h
+@@ -35,7 +35,10 @@ void yy_delete_buffer(YY_BUFFER_STATE b);
+ // declarations for recursive shell script parsing
+ #define SHELL_MAX_INCLUDE_LEVEL 64 // this is both for includes _and_ nested parsing!
+ 
+-extern int _bExecNextBlock;
++// SAM3DS: was "extern int" — the definition in Shell.cpp is BOOL (int32_t),
++// which is a distinct type from int where int32_t is spelled "long"
++// (newlib/devkitARM), giving a conflicting-declaration error.
++extern BOOL _bExecNextBlock;
+ 
+ #define YY_NEVER_INTERACTIVE 1
+ 
+diff --git a/Sources/Engine/Base/SDL/SDLEvents.cpp b/Sources/Engine/Base/SDL/SDLEvents.cpp
+index bd1e21a..2101a92 100755
+--- a/Sources/Engine/Base/SDL/SDLEvents.cpp
++++ b/Sources/Engine/Base/SDL/SDLEvents.cpp
+@@ -87,7 +87,7 @@ BOOL PeekMessage(MSG *msg, void *hwnd, UINT wMsgFilterMin,
+                 }
+                 break;
+ 
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+             // Allow joystick controls for menus.
+             case SDL_JOYBUTTONDOWN:
+             case SDL_JOYBUTTONUP:
+diff --git a/Sources/Engine/Base/Stream.h b/Sources/Engine/Base/Stream.h
+index cb37dda..356c821 100644
+--- a/Sources/Engine/Base/Stream.h
++++ b/Sources/Engine/Base/Stream.h
+@@ -161,6 +161,15 @@ public:
+   inline CTStream &operator>>(UWORD &uw)  { Read_t(&uw, sizeof(uw)); BYTESWAP(uw); return *this; } // throw char *
+   inline CTStream &operator>>(SWORD &sw)  { Read_t(&sw, sizeof(sw)); BYTESWAP(sw); return *this; } // throw char *
+   //inline CTStream &operator>>(BOOL   &b)  { Read_t( &b, sizeof( b)); BYTESWAP( b); return *this; } // throw char *
++#ifdef PLATFORM_3DS
++  // SAM3DS: no int/unsigned int overloads exist upstream because int is
++  // SLONG on the supported platforms. Under devkitARM/newlib SLONG is
++  // long, so streaming a plain int is ambiguous. These forward through
++  // SLONG/ULONG (same 4-byte width and byte order) so the on-disk format
++  // is unchanged.
++  inline CTStream &operator>>(int &i)  { SLONG sl; Read_t(&sl, sizeof(sl)); BYTESWAP(sl); i = (int)sl; return *this; } // throw char *
++  inline CTStream &operator>>(unsigned int &ui)  { ULONG ul; Read_t(&ul, sizeof(ul)); BYTESWAP(ul); ui = (unsigned int)ul; return *this; } // throw char *
++#endif
+   inline CTStream &operator>>(__int64 i)  { Read_t( &i, sizeof( i)); BYTESWAP( i); return *this; } // throw char *
+   inline CTStream &operator>>(__uint64 i) { Read_t( &i, sizeof( i)); BYTESWAP( i); return *this; } // throw char *
+   /* Write an object into stream. */
+@@ -173,6 +182,11 @@ public:
+   inline CTStream &operator<<(UWORD uw)  { BYTESWAP(uw); Write_t(&uw, sizeof(uw)); return *this; } // throw char *
+   inline CTStream &operator<<(SWORD sw)  { BYTESWAP(sw); Write_t(&sw, sizeof(sw)); return *this; } // throw char *
+   //inline CTStream &operator<<(BOOL   b)  { BYTESWAP( b); Write_t( &b, sizeof( b)); return *this; } // throw char *
++#ifdef PLATFORM_3DS
++  // SAM3DS: see the operator>> note above.
++  inline CTStream &operator<<(int i)  { SLONG sl = (SLONG)i; BYTESWAP(sl); Write_t(&sl, sizeof(sl)); return *this; } // throw char *
++  inline CTStream &operator<<(unsigned int ui)  { ULONG ul = (ULONG)ui; BYTESWAP(ul); Write_t(&ul, sizeof(ul)); return *this; } // throw char *
++#endif
+   inline CTStream &operator<<(__int64 i) { BYTESWAP( i); Write_t( &i, sizeof( i)); return *this; } // throw char *
+   inline CTStream &operator<<(__uint64 i) { BYTESWAP( i); Write_t( &i, sizeof( i)); return *this; } // throw char *
+ 
+diff --git a/Sources/Engine/Base/ThreadLocalStorage.h b/Sources/Engine/Base/ThreadLocalStorage.h
+index 3da4da6..6693f71 100644
+--- a/Sources/Engine/Base/ThreadLocalStorage.h
++++ b/Sources/Engine/Base/ThreadLocalStorage.h
+@@ -9,6 +9,15 @@
+ #ifdef SINGLE_THREADED
+ #define THREADLOCAL(type, name, defval) type name = defval
+ #define EXTERNTHREADLOCAL(type, name) extern type name
++#elif (defined PLATFORM_3DS)
++// SAM3DS: devkitARM/newlib has no GNU TLS runtime for 3DS — __thread
++// variables emit calls to __tls_get_addr, which is undefined at link
++// (and the 3DS crt0 sets up no TLS block). Fall back to plain globals
++// for the four THREADLOCAL variables (Stream/Timer/MessageDispatcher).
++// KNOWN COMPROMISE: they are process-wide, not per-thread; revisit with
++// SDL TLS if/when engine worker threads start depending on them.
++#define THREADLOCAL(type, name, defval) type name = defval
++#define EXTERNTHREADLOCAL(type, name) extern type name
+ #elif (defined _MSC_VER)
+ #define THREADLOCAL(type, name, defval) type __declspec(thread) name = defval
+ #define EXTERNTHREADLOCAL(type, name) extern type __declspec(thread) name
+diff --git a/Sources/Engine/Base/Unix/UnixFileSystem.cpp b/Sources/Engine/Base/Unix/UnixFileSystem.cpp
+index d3dce8d..63d3cdb 100644
+--- a/Sources/Engine/Base/Unix/UnixFileSystem.cpp
++++ b/Sources/Engine/Base/Unix/UnixFileSystem.cpp
+@@ -86,6 +86,12 @@ CUnixFileSystem::CUnixFileSystem(const char *argv0, const char *gamename)
+     userDir = SDL_strdup("ux0:/data/ssam_tse/");
+     exePath = SDL_strdup("ux0:/data/ssam_tse/Bin/ssam");
+     #endif
++#elif defined(PLATFORM_3DS)
++    // SDL_GetBasePath() returns "romfs:/" on n3ds, which is NOT the game
++    // root. Feed the engine the SD-card layout instead (Build 0 layout):
++    // data root sdmc:/sam3ds/data/, user dir sdmc:/sam3ds/.
++    userDir = SDL_strdup("sdmc:/sam3ds/");
++    exePath = SDL_strdup("sdmc:/sam3ds/data/Bin/ssam");
+ #else
+     exePath = SDL_GetBasePath();
+     userDir = SDL_GetPrefPath("Serious Engine", gamename);
+diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
+index 56c5baa..13e7f1c 100755
+--- a/Sources/Engine/Graphics/GfxLibrary.cpp
++++ b/Sources/Engine/Graphics/GfxLibrary.cpp
+@@ -1337,7 +1337,14 @@ BOOL CGfxLibrary::SetDisplayMode( enum GfxAPIType eAPI, INDEX iAdapter, PIX pixS
+   if( !bRet) return FALSE; // didn't make it?
+ 
+   // update some info
+-  gl_iCurrentAdapter = gl_gaAPI[gl_eCurrentAPI].ga_iCurrentAdapter = iAdapter;
++  gl_iCurrentAdapter = iAdapter;
++#ifdef PLATFORM_3DS
++  // GAT_NONE is -1: gl_gaAPI[-1] would be an out-of-bounds write.
++  if( gl_eCurrentAPI!=GAT_NONE)
++#endif
++  {
++    gl_gaAPI[gl_eCurrentAPI].ga_iCurrentAdapter = iAdapter;
++  }
+   gl_dmCurrentDisplayMode.dm_pixSizeI = pixSizeI;
+   gl_dmCurrentDisplayMode.dm_pixSizeJ = pixSizeJ;
+   gl_dmCurrentDisplayMode.dm_ddDepth  = eColorDepth;
+@@ -1526,7 +1533,13 @@ BOOL CGfxLibrary::SetCurrentViewport(CViewPort *pvp)
+ #ifdef SE1_D3D
+   if( gl_eCurrentAPI==GAT_D3D)  return SetCurrentViewport_D3D(pvp);
+ #endif // SE1_D3D
++#ifdef PLATFORM_3DS
++  // SwapBuffers() refuses to run unless pvp==gl_pvpActive, which only the
++  // OGL/D3D branches ever set. Claim the viewport for the null backend.
++  if( gl_eCurrentAPI==GAT_NONE) { gl_pvpActive = pvp; return TRUE; }
++#else
+   if( gl_eCurrentAPI==GAT_NONE) return TRUE;
++#endif
+   ASSERTALWAYS( "SetCurrenViewport: Wrong API!");
+   return FALSE;
+ }
+diff --git a/Sources/Engine/Graphics/Gfx_wrapper.cpp b/Sources/Engine/Graphics/Gfx_wrapper.cpp
+index b9b3790..c8c457f 100755
+--- a/Sources/Engine/Graphics/Gfx_wrapper.cpp
++++ b/Sources/Engine/Graphics/Gfx_wrapper.cpp
+@@ -426,7 +426,10 @@ SLONG gfxGetTextureSize( ULONG ulTexObject, BOOL bHasMipmaps/*=TRUE*/)
+     pglBindTexture( GL_TEXTURE_2D, ulTexObject); 
+     BOOL bCompressed = FALSE;
+     if( _pGfx->gl_ulFlags & GLF_EXTC_ARB) {
+-      pglGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_COMPRESSED_ARB, (BOOL*)&bCompressed);
++      // SAM3DS: cast was (BOOL*) but pglGetTexLevelParameteriv takes GLint*;
++      // only compiled where BOOL==int. BOOL and GLint are both 32-bit, and
++      // the neighbouring calls already cast this way.
++      pglGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_COMPRESSED_ARB, (GLint*)&bCompressed);
+       OGL_CHECKERROR;
+     }
+     // for compressed textures, determine size directly
+diff --git a/Sources/Engine/Math/FixInt.h b/Sources/Engine/Math/FixInt.h
+index fff5fe3..4653de5 100644
+--- a/Sources/Engine/Math/FixInt.h
++++ b/Sources/Engine/Math/FixInt.h
+@@ -48,6 +48,15 @@ public:
+   inline FixInt<iInt, iFrac>(UBYTE ub) : slHolder((SLONG)(ub<<iFrac)) {};
+   //inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
+   //inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
++#ifdef PLATFORM_3DS
++  // SAM3DS: the two constructors above are commented out upstream because
++  // on most platforms SLONG/ULONG are int/unsigned int and they would
++  // duplicate. Under devkitARM/newlib SLONG is long, so plain int has NO
++  // exact constructor and int->FixInt conversion is ambiguous; enable
++  // them here, where int is a genuinely distinct type.
++  inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
++  inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
++#endif
+   /* Constructor from float. */
+   inline FixInt<iInt, iFrac>(float f)  : slHolder((SLONG)(f*(1L<<iFrac))) {};
+   inline FixInt<iInt, iFrac>(double f) : slHolder((SLONG)(f*(1L<<iFrac))) {};
+diff --git a/Sources/Engine/Math/Functions.h b/Sources/Engine/Math/Functions.h
+index c3d5338..54475f2 100755
+--- a/Sources/Engine/Math/Functions.h
++++ b/Sources/Engine/Math/Functions.h
+@@ -36,16 +36,19 @@ inline Type Abs( const Type x)
+   return ( x>=Type(0) ? x : -x );
+ }
+ 
+-template<class Type>
+-inline Type Max( const Type a, const Type b)
++// SAM3DS: second argument is an independent type for the same reason as
++// the Clamp templates below — mixed int32_t/long vs int literal calls
++// (e.g. Max(PIX, 0)) fail deduction where int32_t is spelled "long".
++template<class Type, class OtherType>
++inline Type Max( const Type a, const OtherType b)
+ {
+-  return ( a<b ? b : a );
++  return ( a<(Type)b ? (Type)b : a );
+ }
+ 
+-template<class Type>
+-inline Type Min( const Type a, const Type b)
++template<class Type, class OtherType>
++inline Type Min( const Type a, const OtherType b)
+ {
+-  return ( a>b ? b : a );
++  return ( a>(Type)b ? (Type)b : a );
+ }
+ 
+ // linear interpolation
+@@ -75,22 +78,28 @@ inline void Swap( Type &a, Type &b)
+   Type t=a; a=b;  b=t;
+ } 
+ 
+-template<class Type>
+-inline Type ClampUp( const Type x, const Type uplimit)
++// SAM3DS: limit type(s) are independent template parameters. The original
++// single-type form required value and limit to deduce to the exact same
++// type, which breaks where int32_t is spelled "long" (newlib/devkitARM):
++// SLONG/INDEX/PIX values are then `long` while literals are `int`, and
++// deduction fails. Casting the limit to the value type preserves the
++// original semantics for all existing same-type calls.
++template<class Type, class LimitType>
++inline Type ClampUp( const Type x, const LimitType uplimit)
+ {
+-  return ( x<=uplimit ? x : uplimit );
++  return ( x<=(Type)uplimit ? x : (Type)uplimit );
+ }
+ 
+-template<class Type>
+-inline Type ClampDn( const Type x, const Type dnlimit)
++template<class Type, class LimitType>
++inline Type ClampDn( const Type x, const LimitType dnlimit)
+ {
+-  return ( x>=dnlimit ? x : dnlimit );
++  return ( x>=(Type)dnlimit ? x : (Type)dnlimit );
+ }
+ 
+-template<class Type>
+-inline Type Clamp( const Type x, const Type dnlimit, const Type uplimit)
++template<class Type, class DnLimitType, class UpLimitType>
++inline Type Clamp( const Type x, const DnLimitType dnlimit, const UpLimitType uplimit)
+ {
+-  return ( x>=dnlimit ? (x<=uplimit ? x : uplimit): dnlimit );
++  return ( x>=(Type)dnlimit ? (x<=(Type)uplimit ? x : (Type)uplimit): (Type)dnlimit );
+ }
+ 
+ /* 
+diff --git a/Sources/Engine/Network/CommunicationInterface.cpp b/Sources/Engine/Network/CommunicationInterface.cpp
+index 14d5fbf..a54aeee 100644
+--- a/Sources/Engine/Network/CommunicationInterface.cpp
++++ b/Sources/Engine/Network/CommunicationInterface.cpp
+@@ -124,7 +124,11 @@ static struct ErrorCode ErrorCodes[] = {
+   ERRORCODE(EAFNOSUPPORT      , "EAFNOSUPPORT"),
+   ERRORCODE(EADDRNOTAVAIL     , "EADDRNOTAVAIL"),
+   ERRORCODE(ETIMEDOUT         , "ETIMEDOUT"),
++  // SAM3DS: ESOCKTNOSUPPORT is not exposed by the 3DS/newlib errno profile
++  // in use; guard it like the ENOSR/ENOPKG entries below.
++  #ifdef ESOCKTNOSUPPORT
+   ERRORCODE(ESOCKTNOSUPPORT   , "ESOCKTNOSUPPORT"),
++  #endif
+   ERRORCODE(ENAMETOOLONG      , "ENAMETOOLONG"),
+   ERRORCODE(ENOTDIR           , "ENOTDIR"),
+   ERRORCODE(ELOOP             , "ELOOP"),
+diff --git a/Sources/Engine/Templates/BSP.cpp b/Sources/Engine/Templates/BSP.cpp
+index ee781d3..3c76f26 100755
+--- a/Sources/Engine/Templates/BSP.cpp
++++ b/Sources/Engine/Templates/BSP.cpp
+@@ -530,7 +530,12 @@ int BSPNode<double, 3>::TestSphere_hack(const FLOAT *params) const
+ {
+   const BSPNode<double, 3> *node, *next;
+ 
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
++  // SAM3DS: guard was plain __arm__ — these blocks are NEON/VFPv3 asm from the
++  // Vita port (pinned q/d16+ registers, NEON instructions). ARM11 MPCore has
++  // VFPv2 only (d0-d15, no NEON, no q registers), so on 3DS the portable C
++  // #else paths (and plain C loops for the register-preload blocks) are used.
++  // RenderModel_View.cpp already guards its NEON the same way.
+   register double params_q8 __asm__("q8");
+   __asm__ __volatile__ (
+     "vld1.64   {d16,d17},  [%[prm], :64]\n"
+@@ -542,7 +547,7 @@ int BSPNode<double, 3>::TestSphere_hack(const FLOAT *params) const
+   node = this;
+   for (;;)
+   {
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+     register double vec_q0 __asm__("q0");
+     register double vec_d2 __asm__("d2");
+     __asm__ __volatile__ (
+@@ -564,7 +569,7 @@ int BSPNode<double, 3>::TestSphere_hack(const FLOAT *params) const
+       ASSERT(node->bn_bnlLocation == BNL_BRANCH);
+       // test the sphere against the split plane
+       //double tCenterDistance = node->PointDistance(vSphereCenter);
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+       register double dist_d3 __asm__("d3") = node->pl_distance;
+ 
+       __asm__ __volatile__ (
+@@ -642,7 +647,7 @@ FLOAT BSPNode<double, 3>::TestSphere(const Vector<double, 3> &vSphereCenter, dou
+ {
+   float params[6] __attribute__((aligned(8)));
+ 
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+   register double radius __asm__("d3") = tSphereRadius;
+   __asm__ __volatile__ (
+     "vld1.64   {d0,d1,d2}, [%[vec], :64]\n"
+@@ -679,7 +684,7 @@ int BSPNode<float, 3>::TestSphere_hack(const FLOAT *params) const
+ {
+   const BSPNode<float, 3> *node = this;
+ 
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+   register double params_q8 __asm__("q8");
+   register double radius_d18 __asm__("d18");
+   register double cdist_d6 __asm__("d6");
+@@ -713,7 +718,7 @@ int BSPNode<float, 3>::TestSphere_hack(const FLOAT *params) const
+       ASSERT(node->bn_bnlLocation == BNL_BRANCH);
+       // test the sphere against the split plane
+       //float tCenterDistance = node->PointDistance(vSphereCenter);
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+       int gt_radius, lt_nradius;
+       __asm__ __volatile__ (
+         "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
+diff --git a/Sources/SeriousSam/GLSettings.cpp b/Sources/SeriousSam/GLSettings.cpp
+index 535ef9d..05e003f 100644
+--- a/Sources/SeriousSam/GLSettings.cpp
++++ b/Sources/SeriousSam/GLSettings.cpp
+@@ -119,6 +119,14 @@ CSettingsEntry *GetGLSettings( const CTString &strRenderer)
+ extern void ApplyGLSettings(BOOL bForce)
+ {
+   CPrintF( TRANS("\nAutomatic 3D-board preferences adjustment...\n"));
++#ifdef PLATFORM_3DS
++  if (_pGfx->gl_eCurrentAPI==GAT_NONE) {
++    // gl_gaAPI[GAT_NONE] would index gl_gaAPI[-1]; there is no adapter
++    // to match preferences against under the null backend.
++    CPrintF(TRANSV("  (skipped: GAT_NONE null GFX backend)\n"));
++    return;
++  }
++#endif
+   CDisplayAdapter &da = _pGfx->gl_gaAPI[_pGfx->gl_eCurrentAPI].ga_adaAdapter[_pGfx->gl_iCurrentAdapter];
+   CPrintF( TRANS("Detected: %s - %s - %s\n"), (const char *) da.da_strVendor, (const char *) da.da_strRenderer, (const char *) da.da_strVersion);
+ 
+diff --git a/Sources/SeriousSam/MainWindow.cpp b/Sources/SeriousSam/MainWindow.cpp
+index 78b7ce6..4c3f2fb 100644
+--- a/Sources/SeriousSam/MainWindow.cpp
++++ b/Sources/SeriousSam/MainWindow.cpp
+@@ -245,7 +245,13 @@ void OpenMainWindowNormal( PIX pixSizeI, PIX pixSizeJ)
+ 
+ #else
+   SDL_snprintf( achWindowTitle, sizeof (achWindowTitle), TRANS("Serious Sam (Window %dx%d)"), pixSizeI, pixSizeJ);
++#ifdef PLATFORM_3DS
++  // SDL n3ds has no GL_CreateContext: SDL_WINDOW_OPENGL makes
++  // SDL_CreateWindow return NULL. The null GFX backend needs no GL flag.
++  _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, 0);
++#else
+   _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_OPENGL);
++#endif
+   if( _hwndMain==NULL) FatalError(TRANS("Cannot open main window!"));
+   SE_UpdateWindowHandle( _hwndMain);
+   _pixLastSizeI = pixSizeI;
+@@ -282,7 +288,11 @@ void OpenMainWindowFullScreen( PIX pixSizeI, PIX pixSizeJ)
+ 
+ #else
+   SDL_snprintf( achWindowTitle, sizeof (achWindowTitle), TRANS("Serious Sam (FullScreen %dx%d)"), pixSizeI, pixSizeJ);
++#ifdef PLATFORM_3DS
++  _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_FULLSCREEN);
++#else
+   _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
++#endif
+   if( _hwndMain==NULL) FatalError(TRANS("Cannot open main window!"));
+   SE_UpdateWindowHandle( _hwndMain);
+   _pixLastSizeI = pixSizeI;
+diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
+index 35cf583..c42516a 100755
+--- a/Sources/SeriousSam/SeriousSam.cpp
++++ b/Sources/SeriousSam/SeriousSam.cpp
+@@ -28,10 +28,17 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
+ extern "C" unsigned int _newlib_heap_size_user = 256 * 1024 * 1024;
+ #endif
+ 
++#ifdef PLATFORM_3DS
++#include <unistd.h>  // chdir()
++#endif
++
+ // !!! FIXME: rcg01082002 Do something with these.
+ #ifdef PLATFORM_UNIX
+   #include <Engine/Base/SDL/SDLEvents.h>
+-  #if !defined(PLATFORM_MACOSX) && !defined(PLATFORM_FREEBSD) && !defined(PLATFORM_PSVITA)
++  // SAM3DS: PLATFORM_3DS added to this exclusion — newlib has no <mntent.h>
++  // (glibc mount-table API) and nothing in this file uses it. Compile-level
++  // only; no startup logic touched (Lane 1 note for the startup lane).
++  #if !defined(PLATFORM_MACOSX) && !defined(PLATFORM_FREEBSD) && !defined(PLATFORM_PSVITA) && !defined(PLATFORM_3DS)
+     #include <mntent.h>
+   #endif
+ #endif
+@@ -77,11 +84,20 @@ FLOAT sam_fPlayerOffset = 0.0f;
+ 
+ // display mode settings
+ INDEX sam_bFullScreenActive = TRUE;
++#ifdef PLATFORM_3DS
++INDEX sam_iScreenSizeI = 400;  // n3ds top screen width
++INDEX sam_iScreenSizeJ = 240;  // n3ds top screen height
++#else
+ INDEX sam_iScreenSizeI = 640;  // current size of the window
+ INDEX sam_iScreenSizeJ = 480;  // current size of the window
++#endif
+ INDEX sam_iDisplayDepth  = 0;  // 0==default, 1==16bit, 2==32bit
+-INDEX sam_iDisplayAdapter = 0; 
++INDEX sam_iDisplayAdapter = 0;
++#ifdef PLATFORM_3DS
++INDEX sam_iGfxAPI = -1;        // -1==GAT_NONE (null GFX backend; SDL n3ds has no OpenGL)
++#else
+ INDEX sam_iGfxAPI = 0;         // 0==OpenGL
++#endif
+ INDEX sam_bFirstStarted = TRUE;
+ FLOAT sam_tmDisplayModeReport = 5.0f;
+ INDEX sam_bShowAllLevels = FALSE;
+@@ -421,10 +437,19 @@ void RunBrowser(const char *strUrl)
+ #endif
+ }
+ 
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
++
++// raw joystick index of the START button (always translated, even
++// outside menus, so it can toggle the menu / leave the quit screen)
+ #ifdef PLATFORM_PSVITA
++#define JOYBTN_START 11
++#else
++#define JOYBTN_START 3   // libctru KEY_START bit position
++#endif
+ 
+ static WPARAM JoyButtonToMenuKey(const WPARAM wKey)
+ {
++#ifdef PLATFORM_PSVITA
+   static const WPARAM _awJoyMap[] = {
+     /*  0 TRIANGLE */ SDLK_BACKSPACE,
+     /*  1 CIRCLE   */ SDLK_ESCAPE,
+@@ -439,6 +464,22 @@ static WPARAM JoyButtonToMenuKey(const WPARAM wKey)
+     /* 10 SELECT   */ SDLK_F1,
+     /* 11 START    */ SDLK_ESCAPE,
+   };
++#else  // PLATFORM_3DS: index == libctru HID bit position (SDL n3ds joystick driver)
++  static const WPARAM _awJoyMap[] = {
++    /*  0 A        */ SDLK_RETURN,
++    /*  1 B        */ SDLK_ESCAPE,
++    /*  2 SELECT   */ SDLK_F1,
++    /*  3 START    */ SDLK_ESCAPE,
++    /*  4 D-RIGHT  */ SDLK_RIGHT,
++    /*  5 D-LEFT   */ SDLK_LEFT,
++    /*  6 D-UP     */ SDLK_UP,
++    /*  7 D-DOWN   */ SDLK_DOWN,
++    /*  8 R        */ SDLK_F24,
++    /*  9 L        */ SDLK_F23,
++    /* 10 X        */ SDLK_BACKSPACE,
++    /* 11 Y        */ SDLK_UNKNOWN,
++  };
++#endif
+ 
+   if( wKey < ARRAYCOUNT(_awJoyMap) )
+     return _awJoyMap[wKey];
+@@ -459,7 +500,7 @@ static void JoyMenuEvent(MSG& msg)
+   // if this is a joystick message, translate it to keyboard message if controlling GUI, or if it translates to ESC
+   if (msg.message == WM_JOYBUTTONDOWN || msg.message == WM_JOYBUTTONUP) {
+     const WPARAM wTranslated = JoyButtonToMenuKey(msg.wParam);
+-    if (bMenuActive || bComputerOn || msg.wParam == 11 || (_pGame && _pGame->gm_csConsoleState!=CS_OFF)) {
++    if (bMenuActive || bComputerOn || msg.wParam == JOYBTN_START || (_pGame && _pGame->gm_csConsoleState!=CS_OFF)) {
+       // in normal menus enter is enter, but in the computer it acts as left mouse
+       if (bComputerOn && wTranslated == VK_RETURN) {
+         msg.message = (msg.message == WM_JOYBUTTONDOWN) ? WM_LBUTTONDOWN : WM_LBUTTONUP;
+@@ -571,6 +612,16 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+   vglInitExtended( iVglMemFfp, 960, 544, iVglMemThresh, SCE_GXM_MULTISAMPLE_NONE );
+ #endif
+ 
++#ifdef PLATFORM_3DS
++  // Engine root is sdmc:/sam3ds/data/ (see the PLATFORM_3DS branch in
++  // Engine/Base/Unix/UnixFileSystem.cpp). chdir there as insurance for
++  // raw relative opens that bypass the stream layer (splash.bmp, ...).
++  chdir("sdmc:/sam3ds/data");
++  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
++  // i.e. sdmc:/sam3ds/build1.log with the 3DS user dir.
++  _strLogFile = "build1";
++#endif
++
+ #ifdef PLATFORM_UNIX
+   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) == -1)
+     FatalError("SDL_Init(VIDEO|AUDIO) failed. Reason: [%s].", SDL_GetError());
+@@ -1026,7 +1077,7 @@ void QuitScreenLoop(void)
+       if(msg.message==WM_LBUTTONDOWN||
+          msg.message==WM_RBUTTONDOWN||
+          msg.message==WM_KEYDOWN
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+          ||msg.message==WM_JOYBUTTONDOWN
+ #endif
+         ) {
+@@ -1062,7 +1113,7 @@ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int
+     // while there are any messages in the message queue
+     MSG msg;
+     while( PeekMessage( &msg, NULL, 0, 0, PM_REMOVE)) {
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+       // snoop through joystick events and use them to control the menus, if any are up
+       JoyMenuEvent(msg);
+ #endif
+@@ -1678,13 +1729,23 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+     if( eGfxAPI==GAT_D3D) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
+ #endif // SE1_D3D
+     bSuccess = _pGfx->SetDisplayMode( eGfxAPI, iAdapter, pixSizeI, pixSizeJ, eColorDepth);
++#ifdef PLATFORM_3DS
++    // stock code opens the window only for GAT_OGL/GAT_D3D; with GAT_NONE
++    // _hwndMain would stay NULL and CreateWindowCanvas(NULL) reads garbage.
++    if( bSuccess && (eGfxAPI==GAT_OGL || eGfxAPI==GAT_NONE)) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
++#else
+     if( bSuccess && eGfxAPI==GAT_OGL) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
++#endif
+   } else {
+ #ifdef SE1_D3D
+     if( eGfxAPI==GAT_D3D) OpenMainWindowNormal( pixSizeI, pixSizeJ);
+ #endif // SE1_D3D
+     bSuccess = _pGfx->ResetDisplayMode( eGfxAPI);
++#ifdef PLATFORM_3DS
++    if( bSuccess && (eGfxAPI==GAT_OGL || eGfxAPI==GAT_NONE)) OpenMainWindowNormal( pixSizeI, pixSizeJ);
++#else
+     if( bSuccess && eGfxAPI==GAT_OGL) OpenMainWindowNormal( pixSizeI, pixSizeJ);
++#endif
+ #ifdef SE1_D3D
+     if( bSuccess && eGfxAPI==GAT_D3D) ResetMainWindowNormal();
+ #endif // SE1_D3D
+@@ -1728,7 +1789,13 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+     _pGame->EnableLoadingHook(pdp);
+ 
+     // if the mode is not working, or is not accelerated
++#ifdef PLATFORM_3DS
++    // GAT_NONE never sets GLF_HASACCELERATION (it has no driver); on 3DS
++    // the null backend is the intended mode, not a failure.
++    if( !bSuccess || (eGfxAPI!=GAT_NONE && !_pGfx->IsCurrentModeAccelerated()))
++#else
+     if( !bSuccess || !_pGfx->IsCurrentModeAccelerated())
++#endif
+     { // report error
+       CPrintF( TRANS("This mode does not support hardware acceleration.\n"));
+       // destroy canvas if existing
+@@ -1767,6 +1834,9 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+ // list of possible display modes for recovery 
+ const INDEX aDefaultModes[][3] =
+ { // color, API, adapter
++#ifdef PLATFORM_3DS
++  { DD_DEFAULT, GAT_NONE, 0},  // 3DS: the null backend IS the primary mode
++#endif
+   { DD_DEFAULT, GAT_OGL, 0},
+   { DD_16BIT,   GAT_OGL, 0},
+   { DD_16BIT,   GAT_OGL, 1}, // 3dfx Voodoo2

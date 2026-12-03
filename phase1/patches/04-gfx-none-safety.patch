@@ -1,0 +1,49 @@
+--- a/Engine/Graphics/GfxLibrary.cpp
++++ b/Engine/Graphics/GfxLibrary.cpp
+@@ -1337,7 +1337,14 @@
+   if( !bRet) return FALSE; // didn't make it?
+ 
+   // update some info
+-  gl_iCurrentAdapter = gl_gaAPI[gl_eCurrentAPI].ga_iCurrentAdapter = iAdapter;
++  gl_iCurrentAdapter = iAdapter;
++#ifdef PLATFORM_3DS
++  // GAT_NONE is -1: gl_gaAPI[-1] would be an out-of-bounds write.
++  if( gl_eCurrentAPI!=GAT_NONE)
++#endif
++  {
++    gl_gaAPI[gl_eCurrentAPI].ga_iCurrentAdapter = iAdapter;
++  }
+   gl_dmCurrentDisplayMode.dm_pixSizeI = pixSizeI;
+   gl_dmCurrentDisplayMode.dm_pixSizeJ = pixSizeJ;
+   gl_dmCurrentDisplayMode.dm_ddDepth  = eColorDepth;
+@@ -1526,7 +1533,13 @@
+ #ifdef SE1_D3D
+   if( gl_eCurrentAPI==GAT_D3D)  return SetCurrentViewport_D3D(pvp);
+ #endif // SE1_D3D
++#ifdef PLATFORM_3DS
++  // SwapBuffers() refuses to run unless pvp==gl_pvpActive, which only the
++  // OGL/D3D branches ever set. Claim the viewport for the null backend.
++  if( gl_eCurrentAPI==GAT_NONE) { gl_pvpActive = pvp; return TRUE; }
++#else
+   if( gl_eCurrentAPI==GAT_NONE) return TRUE;
++#endif
+   ASSERTALWAYS( "SetCurrenViewport: Wrong API!");
+   return FALSE;
+ }
+--- a/SeriousSam/GLSettings.cpp
++++ b/SeriousSam/GLSettings.cpp
+@@ -119,6 +119,14 @@
+ extern void ApplyGLSettings(BOOL bForce)
+ {
+   CPrintF( TRANS("\nAutomatic 3D-board preferences adjustment...\n"));
++#ifdef PLATFORM_3DS
++  if (_pGfx->gl_eCurrentAPI==GAT_NONE) {
++    // gl_gaAPI[GAT_NONE] would index gl_gaAPI[-1]; there is no adapter
++    // to match preferences against under the null backend.
++    CPrintF(TRANSV("  (skipped: GAT_NONE null GFX backend)\n"));
++    return;
++  }
++#endif
+   CDisplayAdapter &da = _pGfx->gl_gaAPI[_pGfx->gl_eCurrentAPI].ga_adaAdapter[_pGfx->gl_iCurrentAdapter];
+   CPrintF( TRANS("Detected: %s - %s - %s\n"), (const char *) da.da_strVendor, (const char *) da.da_strRenderer, (const char *) da.da_strVersion);
+ 

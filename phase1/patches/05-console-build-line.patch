@@ -1,0 +1,16 @@
+--- a/Engine/Base/Console.cpp
++++ b/Engine/Base/Console.cpp
+@@ -93,8 +93,13 @@
+     FatalError("%s", strerror(errno));
+   }
+ 
++#ifdef PLATFORM_3DS
++  // print the build banner as line 1 of the log (house style)
++  CPrintF("Serious Sam 3DS Build 1\n");
++#else
+   // print one dummy line on start
+   CPrintF("\n");
++#endif
+ }
+ 
+ // Get current console buffer.
