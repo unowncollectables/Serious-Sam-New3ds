@@ -1,0 +1,113 @@
+# Patch 08 — fix bundle (SAM3DS Build 2). Apply after patch 07.
+#
+# F1 (THE Build 1 fix, proven by symbolication — see
+#   phase1/symbolication-build1.md): guard the argv0 = argv[0]
+#   line and the command-line loop against the argc==0,
+#   argv==NULL that a CIA launch hands main().
+# F2: SDL_Init split into VIDEO/AUDIO subsystem inits with the
+#   patch 07 markers between them (behaviour-preserving).
+# F4: compiled-in sam_bAutoPlayDemos = FALSE on PLATFORM_3DS, so
+#   a safe boot never depends on the user-placed ini.
+# Build identity: engine log becomes build2.log; the patch 05
+#   banner becomes "Serious Sam 3DS Build 2".
+#
+# Spec deviations (documented in symbolication-build1.md):
+# - F1 passes an empty command line when argc==0 (identical to
+#   a stock desktop no-argument launch) instead of the literal
+#   "ssam" the spec proposed; "ssam" is used only as the argv0
+#   fallback value, which is never parsed.
+# - F3 (NULL log FILE* guard in CConsole::PutString) is NOT in
+#   this patch: this tree already NULL-guards con_fLog at
+#   Console.cpp PutString (stock), and Initialize FatalErrors
+#   on a failed fopen. The guard the spec asked for exists.
+# Paths are relative to Sources/.
+
+--- a/SeriousSam/SeriousSam.cpp
++++ b/SeriousSam/SeriousSam.cpp
+@@ -123,7 +123,11 @@
+ // automatic adjustment of audio quality
+ BOOL sam_bAutoAdjustAudio = TRUE;
+ 
++#ifdef PLATFORM_3DS
++INDEX sam_bAutoPlayDemos = FALSE;  // patch 08/F4: a safe boot never depends on the user-placed ini
++#else
+ INDEX sam_bAutoPlayDemos = TRUE;
++#endif
+ static INDEX _bInAutoPlayLoop = TRUE;
+ 
+ // menu calling
+@@ -623,16 +627,33 @@
+   // raw relative opens that bypass the stream layer (splash.bmp, ...).
+   chdir("sdmc:/sam3ds/data");
+   // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
+-  // i.e. sdmc:/sam3ds/build1.log with the 3DS user dir.
+-  _strLogFile = "build1";
++  // i.e. sdmc:/sam3ds/build2.log with the 3DS user dir.
++  _strLogFile = "build2";
+ #endif
+ 
+ #ifdef PLATFORM_UNIX
++#ifdef PLATFORM_3DS
++  // patch 08/F2: split the subsystem inits so the patch 07 markers
++  // bracket VIDEO and AUDIO separately. Behaviour-preserving: same
++  // subsystems, same order, same failure semantics per subsystem.
++  if (SDL_Init(0) == -1)
++    FatalError("SDL_Init(0) failed. Reason: [%s].", SDL_GetError());
++  if (SDL_InitSubSystem(SDL_INIT_VIDEO) == -1)
++    FatalError("SDL_InitSubSystem(VIDEO) failed. Reason: [%s].", SDL_GetError());
++  SAM3DS_BOOTMARK("M5a-video");
++  if (SDL_InitSubSystem(SDL_INIT_AUDIO) == -1)
++    FatalError("SDL_InitSubSystem(AUDIO) failed. Reason: [%s].", SDL_GetError());
++  SAM3DS_BOOTMARK("M5b-audio");
++  atexit(atexit_sdlquit);
++  SDL_Init(SDL_INIT_JOYSTICK);  // don't care if this fails.
++  SAM3DS_BOOTMARK("M5c-joy");
++#else
+   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) == -1)
+     FatalError("SDL_Init(VIDEO|AUDIO) failed. Reason: [%s].", SDL_GetError());
+   atexit(atexit_sdlquit);
+   SDL_Init(SDL_INIT_JOYSTICK);  // don't care if this fails.
+ #endif
++#endif
+ 
+ #ifdef PLATFORM_PANDORA
+   // enable Cortex A8 RunFast
+@@ -1692,10 +1713,27 @@
+     warn_profiling();
+   #endif
+ 
++#ifdef PLATFORM_3DS
++  // patch 08/F1: a CIA launch hands main() argc==0, argv==NULL
++  // (libctru only fabricates argv for argument-carrying .3dsx
++  // launches). Build 1 died on the stock line below: dumps 17/18
++  // fault at SDL_main+0x10, `ldr r2, [r1]` with r1==NULL and
++  // argc==0 -- argv[0] dereferenced a NULL argv before anything
++  // else ran (see phase1/symbolication-build1.md).
++  if (argc>0 && argv!=NULL && argv[0]!=NULL) {
++    argv0 = argv[0];
++  } else {
++    argv0 = (char *) "ssam";
++  }
++#else
+   argv0 = argv[0];
++#endif
+ 
+   CTString cmdLine;
+   for (int i = 1; i < argc; i++) {
++#ifdef PLATFORM_3DS
++    if (argv==NULL || argv[i]==NULL) continue;  // patch 08/F1: never feed CTString a NULL
++#endif
+     cmdLine += " \"";
+     cmdLine += argv[i];
+     cmdLine += "\"";
+--- a/Engine/Base/Console.cpp
++++ b/Engine/Base/Console.cpp
+@@ -95,7 +95,7 @@
+ 
+ #ifdef PLATFORM_3DS
+   // print the build banner as line 1 of the log (house style)
+-  CPrintF("Serious Sam 3DS Build 1\n");
++  CPrintF("Serious Sam 3DS Build 2\n");
+ #else
+   // print one dummy line on start
+   CPrintF("\n");

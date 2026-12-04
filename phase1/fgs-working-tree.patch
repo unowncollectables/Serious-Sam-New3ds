@@ -1,5 +1,5 @@
 diff --git a/Sources/CMakeLists.txt b/Sources/CMakeLists.txt
-index b275985..b33ed42 100755
+index b275985..58ed620 100755
 --- a/Sources/CMakeLists.txt
 +++ b/Sources/CMakeLists.txt
 @@ -11,6 +11,7 @@ option(USE_CCACHE "Set to ON to use ccache if present in the system" ${USE_CCACH
@@ -51,7 +51,7 @@ index b275985..b33ed42 100755
  		add_compile_options(-mfpu=neon-vfpv4)
  		add_compile_options(-mcpu=cortex-a15)
  		add_compile_options(-mfloat-abi=hard)
-@@ -227,6 +248,15 @@ if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_CO
+@@ -227,6 +248,19 @@ if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_CO
      		add_definitions(-DPRAGMA_ONCE=1)
      		add_compile_options(-fno-short-enums -fno-optimize-sibling-calls)
      		list(APPEND ADDITIONAL_ENGINE_SRCS Engine/Base/PSVita/PSVitaInput.cpp)
@@ -64,10 +64,14 @@ index b275985..b33ed42 100755
 +    		add_definitions(-D_FILE_OFFSET_BITS=64)
 +    		add_definitions(-D_LARGEFILE_SOURCE=1)
 +    		add_definitions(-DPRAGMA_ONCE=1)
++		# SAM3DS (patch 07): boot-marker TU -- its prioritized
++		# constructor is the earliest our-code hook in the binary
++		# (see Engine/Base/SDL/BootMark3DS.h).
++		list(APPEND ADDITIONAL_ENGINE_SRCS SeriousSam/BootMark3DS.cpp)
  	endif()
  	
          if(MACOSX OR LINUX OR FREEBSD)
-@@ -761,6 +791,12 @@ if(USE_SINGLE_THREAD)
+@@ -761,6 +795,12 @@ if(USE_SINGLE_THREAD)
   set(SYNCHRO_SRCS
      Engine/Base/NullSynchronization.cpp  # single threaded.
   )
@@ -80,7 +84,7 @@ index b275985..b33ed42 100755
  else()
   #!! TODO Win32/Linux case
   set(SYNCHRO_SRCS
-@@ -1010,7 +1046,14 @@ if(STATIC_GAMELIBS)
+@@ -1010,7 +1050,14 @@ if(STATIC_GAMELIBS)
      target_link_libraries(ssam -Wl,--whole-archive ${ENTITIESMPLIB} ${GAMEMPLIB} ${SHADERSLIB} -Wl,--no-whole-archive)
  endif()
  if(STATIC_LIBVORBIS)
@@ -96,7 +100,7 @@ index b275985..b33ed42 100755
  endif()
  target_link_libraries(ssam engine_safemath)
  add_dependencies(ssam ParseEntities)
-@@ -1117,6 +1160,38 @@ if(VITA)
+@@ -1117,6 +1164,38 @@ if(VITA)
      )
  endif()
  
@@ -136,7 +140,7 @@ index b275985..b33ed42 100755
      if(NOT VITA)
          set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
 diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
-index ee6e516..f82072f 100644
+index ee6e516..9e5beb2 100644
 --- a/Sources/Engine/Base/Console.cpp
 +++ b/Sources/Engine/Base/Console.cpp
 @@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
@@ -145,7 +149,7 @@ index ee6e516..f82072f 100644
  
 +#ifdef PLATFORM_3DS
 +  // print the build banner as line 1 of the log (house style)
-+  CPrintF("Serious Sam 3DS Build 1\n");
++  CPrintF("Serious Sam 3DS Build 2\n");
 +#else
    // print one dummy line on start
    CPrintF("\n");
@@ -169,6 +173,32 @@ index b8bda82..cd67ac6 100644
  
  #define YY_NEVER_INTERACTIVE 1
  
+diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
+new file mode 100644
+index 0000000..4ae8791
+--- /dev/null
++++ b/Sources/Engine/Base/SDL/BootMark3DS.h
+@@ -0,0 +1,20 @@
++/* SAM3DS Build 2 boot markers: one line per startup segment, appended
++ * to sdmc:/sam3ds/boot.log, open-write-fflush-close per call so a hard
++ * crash loses at most the in-flight marker. The LAST marker present
++ * brackets the fault to the segment that follows it. */
++#ifndef SAM3DS_BOOTMARK_H
++#define SAM3DS_BOOTMARK_H
++#ifdef PLATFORM_3DS
++#include <stdio.h>
++static inline void Sam3dsBootMark(const char *seg) {
++  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
++  if (f == NULL) return;            /* absence of all markers is data too */
++  fprintf(f, "MARK %s\n", seg);
++  fflush(f);
++  fclose(f);
++}
++#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
++#else
++#define SAM3DS_BOOTMARK(seg) ((void)0)
++#endif
++#endif
 diff --git a/Sources/Engine/Base/SDL/SDLEvents.cpp b/Sources/Engine/Base/SDL/SDLEvents.cpp
 index bd1e21a..2101a92 100755
 --- a/Sources/Engine/Base/SDL/SDLEvents.cpp
@@ -251,6 +281,66 @@ index d3dce8d..63d3cdb 100644
  #else
      exePath = SDL_GetBasePath();
      userDir = SDL_GetPrefPath("Serious Engine", gamename);
+diff --git a/Sources/Engine/Engine.cpp b/Sources/Engine/Engine.cpp
+index efce8fd..931069f 100755
+--- a/Sources/Engine/Engine.cpp
++++ b/Sources/Engine/Engine.cpp
+@@ -21,6 +21,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include <Engine/Base/Protection.h>
+ #include <Engine/Base/Console.h>
+ #include <Engine/Base/Console_internal.h>
++#include <Engine/Base/SDL/BootMark3DS.h>  // SAM3DS patch 07 (no-op off 3DS)
+ #include <Engine/Base/Statistics_Internal.h>
+ #include <Engine/Base/Shell.h>
+ #include <Engine/Base/CRC.h>
+@@ -529,6 +530,7 @@ static void PlatformSpecificInit(void)
+ // startup engine 
+ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+ {
++  SAM3DS_BOOTMARK("M7-engine");
+   SanityCheckTypes();
+ 
+   PlatformSpecificInit();
+@@ -537,6 +539,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+   if (strGameID != "")
+     gamename = (const char *) strGameID;
+   _pFileSystem = CFileSystem::GetInstance(argv0, gamename);  // rcg10082001
++  SAM3DS_BOOTMARK("M8-fs");
+ 
+   #pragma message(">> Remove this from SE_InitEngine : _bWorldEditorApp")
+   if(strGameID=="SeriousEditor") {
+@@ -566,6 +569,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+     _strLogFile.ReplaceSubstr(CTString("-bin"), CTString(""));
+   }
+   _pConsole->Initialize(_fnmUserDir+_strLogFile+".log", 90, 512);
++  SAM3DS_BOOTMARK("M9-console");
+ 
+   _pAnimStock        = new CStock_CAnimData;
+   _pTextureStock     = new CStock_CTextureData;
+@@ -583,6 +587,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+   _pShell->Initialize();
+ 
+   _pTimer = new CTimer;
++  SAM3DS_BOOTMARK("M10-timer");
+   _pGfx   = new CGfxLibrary;
+   _pSound = new CSoundLibrary;
+   _pInput = new CInput;
+@@ -674,6 +679,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+   // init MODs and stuff ...
+   extern void InitStreams(void);
+   InitStreams();
++  SAM3DS_BOOTMARK("M11-streams");
+   // keep mod name in sys cvar
+   sys_strModName = _strModName;
+   sys_strModExt  = _strModExt;
+@@ -707,6 +713,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+ 
+   _pInput->Initialize();
+ 
++  SAM3DS_BOOTMARK("M12-gfxinit");
+   _pGfx->Init();
+   _pSound->Init();
+ 
 diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
 index 56c5baa..13e7f1c 100755
 --- a/Sources/Engine/Graphics/GfxLibrary.cpp
@@ -468,6 +558,17 @@ index ee781d3..3c76f26 100755
        int gt_radius, lt_nradius;
        __asm__ __volatile__ (
          "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
+diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
+new file mode 100644
+index 0000000..5dea0b6
+--- /dev/null
++++ b/Sources/SeriousSam/BootMark3DS.cpp
+@@ -0,0 +1,5 @@
++#include <Engine/Base/SDL/BootMark3DS.h>
++#ifdef PLATFORM_3DS
++__attribute__((constructor(101)))
++static void Sam3dsBootMarkCtor(void) { SAM3DS_BOOTMARK("C0-ctor"); }
++#endif
 diff --git a/Sources/SeriousSam/GLSettings.cpp b/Sources/SeriousSam/GLSettings.cpp
 index 535ef9d..05e003f 100644
 --- a/Sources/SeriousSam/GLSettings.cpp
@@ -518,15 +619,19 @@ index 78b7ce6..4c3f2fb 100644
    SE_UpdateWindowHandle( _hwndMain);
    _pixLastSizeI = pixSizeI;
 diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
-index 35cf583..c42516a 100755
+index 35cf583..5ac7fa8 100755
 --- a/Sources/SeriousSam/SeriousSam.cpp
 +++ b/Sources/SeriousSam/SeriousSam.cpp
-@@ -28,10 +28,17 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
+@@ -28,10 +28,21 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
  extern "C" unsigned int _newlib_heap_size_user = 256 * 1024 * 1024;
  #endif
  
 +#ifdef PLATFORM_3DS
 +#include <unistd.h>  // chdir()
++#endif
++
++#ifdef PLATFORM_3DS
++#include <Engine/Base/SDL/BootMark3DS.h>  // patch 07: boot markers
 +#endif
 +
  // !!! FIXME: rcg01082002 Do something with these.
@@ -540,7 +645,7 @@ index 35cf583..c42516a 100755
      #include <mntent.h>
    #endif
  #endif
-@@ -77,11 +84,20 @@ FLOAT sam_fPlayerOffset = 0.0f;
+@@ -77,11 +88,20 @@ FLOAT sam_fPlayerOffset = 0.0f;
  
  // display mode settings
  INDEX sam_bFullScreenActive = TRUE;
@@ -562,7 +667,19 @@ index 35cf583..c42516a 100755
  INDEX sam_bFirstStarted = TRUE;
  FLOAT sam_tmDisplayModeReport = 5.0f;
  INDEX sam_bShowAllLevels = FALSE;
-@@ -421,10 +437,19 @@ void RunBrowser(const char *strUrl)
+@@ -103,7 +123,11 @@ INDEX sam_iVideoSetup = 1;  // 0==speed, 1==normal, 2==quality, 3==custom
+ // automatic adjustment of audio quality
+ BOOL sam_bAutoAdjustAudio = TRUE;
+ 
++#ifdef PLATFORM_3DS
++INDEX sam_bAutoPlayDemos = FALSE;  // patch 08/F4: a safe boot never depends on the user-placed ini
++#else
+ INDEX sam_bAutoPlayDemos = TRUE;
++#endif
+ static INDEX _bInAutoPlayLoop = TRUE;
+ 
+ // menu calling
+@@ -421,10 +445,19 @@ void RunBrowser(const char *strUrl)
  #endif
  }
  
@@ -582,7 +699,7 @@ index 35cf583..c42516a 100755
    static const WPARAM _awJoyMap[] = {
      /*  0 TRIANGLE */ SDLK_BACKSPACE,
      /*  1 CIRCLE   */ SDLK_ESCAPE,
-@@ -439,6 +464,22 @@ static WPARAM JoyButtonToMenuKey(const WPARAM wKey)
+@@ -439,6 +472,22 @@ static WPARAM JoyButtonToMenuKey(const WPARAM wKey)
      /* 10 SELECT   */ SDLK_F1,
      /* 11 START    */ SDLK_ESCAPE,
    };
@@ -605,7 +722,7 @@ index 35cf583..c42516a 100755
  
    if( wKey < ARRAYCOUNT(_awJoyMap) )
      return _awJoyMap[wKey];
-@@ -459,7 +500,7 @@ static void JoyMenuEvent(MSG& msg)
+@@ -459,7 +508,7 @@ static void JoyMenuEvent(MSG& msg)
    // if this is a joystick message, translate it to keyboard message if controlling GUI, or if it translates to ESC
    if (msg.message == WM_JOYBUTTONDOWN || msg.message == WM_JOYBUTTONUP) {
      const WPARAM wTranslated = JoyButtonToMenuKey(msg.wParam);
@@ -614,7 +731,15 @@ index 35cf583..c42516a 100755
        // in normal menus enter is enter, but in the computer it acts as left mouse
        if (bComputerOn && wTranslated == VK_RETURN) {
          msg.message = (msg.message == WM_JOYBUTTONDOWN) ? WM_LBUTTONDOWN : WM_LBUTTONUP;
-@@ -571,6 +612,16 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+@@ -551,6 +600,7 @@ static void atexit_sdlquit(void) { static bool firsttime = true; if (firsttime)
+ 
+ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+ {
++  SAM3DS_BOOTMARK("M4-init");
+ #ifdef PLATFORM_PSVITA
+   constexpr int iVglMemFfp = 512 * 1024;
+   constexpr int iVglMemThresh = 12 * 1024 * 1024;
+@@ -571,12 +621,39 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
    vglInitExtended( iVglMemFfp, 960, 544, iVglMemThresh, SCE_GXM_MULTISAMPLE_NONE );
  #endif
  
@@ -624,14 +749,45 @@ index 35cf583..c42516a 100755
 +  // raw relative opens that bypass the stream layer (splash.bmp, ...).
 +  chdir("sdmc:/sam3ds/data");
 +  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
-+  // i.e. sdmc:/sam3ds/build1.log with the 3DS user dir.
-+  _strLogFile = "build1";
++  // i.e. sdmc:/sam3ds/build2.log with the 3DS user dir.
++  _strLogFile = "build2";
 +#endif
 +
  #ifdef PLATFORM_UNIX
++#ifdef PLATFORM_3DS
++  // patch 08/F2: split the subsystem inits so the patch 07 markers
++  // bracket VIDEO and AUDIO separately. Behaviour-preserving: same
++  // subsystems, same order, same failure semantics per subsystem.
++  if (SDL_Init(0) == -1)
++    FatalError("SDL_Init(0) failed. Reason: [%s].", SDL_GetError());
++  if (SDL_InitSubSystem(SDL_INIT_VIDEO) == -1)
++    FatalError("SDL_InitSubSystem(VIDEO) failed. Reason: [%s].", SDL_GetError());
++  SAM3DS_BOOTMARK("M5a-video");
++  if (SDL_InitSubSystem(SDL_INIT_AUDIO) == -1)
++    FatalError("SDL_InitSubSystem(AUDIO) failed. Reason: [%s].", SDL_GetError());
++  SAM3DS_BOOTMARK("M5b-audio");
++  atexit(atexit_sdlquit);
++  SDL_Init(SDL_INIT_JOYSTICK);  // don't care if this fails.
++  SAM3DS_BOOTMARK("M5c-joy");
++#else
    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) == -1)
      FatalError("SDL_Init(VIDEO|AUDIO) failed. Reason: [%s].", SDL_GetError());
-@@ -1026,7 +1077,7 @@ void QuitScreenLoop(void)
+   atexit(atexit_sdlquit);
+   SDL_Init(SDL_INIT_JOYSTICK);  // don't care if this fails.
+ #endif
++#endif
+ 
+ #ifdef PLATFORM_PANDORA
+   // enable Cortex A8 RunFast
+@@ -603,6 +680,7 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+   ParseCommandLine(strCmdLine);
+ 
+   // initialize engine
++  SAM3DS_BOOTMARK("M6-seinit");
+   SE_InitEngine(argv0, sam_strGameName);
+ 
+ 
+@@ -1026,7 +1104,7 @@ void QuitScreenLoop(void)
        if(msg.message==WM_LBUTTONDOWN||
           msg.message==WM_RBUTTONDOWN||
           msg.message==WM_KEYDOWN
@@ -640,7 +796,15 @@ index 35cf583..c42516a 100755
           ||msg.message==WM_JOYBUTTONDOWN
  #endif
          ) {
-@@ -1062,7 +1113,7 @@ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int
+@@ -1045,6 +1123,7 @@ void QuitScreenLoop(void)
+ 
+ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
+ {
++  SAM3DS_BOOTMARK("M3-submain");
+   (void)hPrevInstance;
+ 
+   if( !Init( hInstance, nCmdShow, lpCmdLine )) return FALSE;
+@@ -1062,7 +1141,7 @@ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int
      // while there are any messages in the message queue
      MSG msg;
      while( PeekMessage( &msg, NULL, 0, 0, PM_REMOVE)) {
@@ -649,7 +813,51 @@ index 35cf583..c42516a 100755
        // snoop through joystick events and use them to control the menus, if any are up
        JoyMenuEvent(msg);
  #endif
-@@ -1678,13 +1729,23 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+@@ -1521,6 +1600,7 @@ void CheckBrowser(void)
+ int CommonMainline( HINSTANCE hInstance, HINSTANCE hPrevInstance,
+ 			LPSTR lpCmdLine, int nCmdShow)
+ {
++  SAM3DS_BOOTMARK("M2-common");
+   int iResult;
+   CTSTREAM_BEGIN {
+     iResult = SubMain(hInstance, hPrevInstance, lpCmdLine, nCmdShow);
+@@ -1622,6 +1702,7 @@ static inline void warn_profiling(void)
+ 
+ int main(int argc, char **argv)
+ {
++  SAM3DS_BOOTMARK("M1-main");
+   #ifdef BETAEXPIRE
+     // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
+     check_beta();
+@@ -1632,10 +1713,27 @@ int main(int argc, char **argv)
+     warn_profiling();
+   #endif
+ 
++#ifdef PLATFORM_3DS
++  // patch 08/F1: a CIA launch hands main() argc==0, argv==NULL
++  // (libctru only fabricates argv for argument-carrying .3dsx
++  // launches). Build 1 died on the stock line below: dumps 17/18
++  // fault at SDL_main+0x10, `ldr r2, [r1]` with r1==NULL and
++  // argc==0 -- argv[0] dereferenced a NULL argv before anything
++  // else ran (see phase1/symbolication-build1.md).
++  if (argc>0 && argv!=NULL && argv[0]!=NULL) {
++    argv0 = argv[0];
++  } else {
++    argv0 = (char *) "ssam";
++  }
++#else
+   argv0 = argv[0];
++#endif
+ 
+   CTString cmdLine;
+   for (int i = 1; i < argc; i++) {
++#ifdef PLATFORM_3DS
++    if (argv==NULL || argv[i]==NULL) continue;  // patch 08/F1: never feed CTString a NULL
++#endif
+     cmdLine += " \"";
+     cmdLine += argv[i];
+     cmdLine += "\"";
+@@ -1678,13 +1776,23 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
      if( eGfxAPI==GAT_D3D) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
  #endif // SE1_D3D
      bSuccess = _pGfx->SetDisplayMode( eGfxAPI, iAdapter, pixSizeI, pixSizeJ, eColorDepth);
@@ -673,7 +881,7 @@ index 35cf583..c42516a 100755
  #ifdef SE1_D3D
      if( bSuccess && eGfxAPI==GAT_D3D) ResetMainWindowNormal();
  #endif // SE1_D3D
-@@ -1728,7 +1789,13 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+@@ -1728,7 +1836,13 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
      _pGame->EnableLoadingHook(pdp);
  
      // if the mode is not working, or is not accelerated
@@ -687,7 +895,7 @@ index 35cf583..c42516a 100755
      { // report error
        CPrintF( TRANS("This mode does not support hardware acceleration.\n"));
        // destroy canvas if existing
-@@ -1767,6 +1834,9 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+@@ -1767,6 +1881,9 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
  // list of possible display modes for recovery 
  const INDEX aDefaultModes[][3] =
  { // color, API, adapter

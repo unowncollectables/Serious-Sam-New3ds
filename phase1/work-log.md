@@ -185,6 +185,12 @@ phase1/patches/ — 6 patches + 1 data file, all verified to apply cleanly
 - **Build 1 is in Nate's hands next: install CIA, copy the sam3ds folder,
   launch, send back sdmc:/sam3ds/build1.log.** Dark screen = expected if
   the menu is up (null renderer); the log is the verdict.
+- Pushed to GitHub (code + docs only): commit 5ef6fb5b on
+  unowncollectables/Serious-Sam-New3ds main — phase1/ work log, startup
+  analysis, lane journal, all patches (incl. fgs-working-tree.patch, the
+  complete +276/−33 diff vs upstream fgs HEAD across 16 files), packaging
+  set, key run logs, SDL recipe, README status update. Verified by
+  reading the commit back.
 
 ### Coordinator — data-supply blocker SETTLED (Dec 3, 2026)
 Verified by listing Nate's own TFE retail set (user-data/sam-tfe/):
@@ -195,3 +201,46 @@ into sdmc:/sam3ds/data/** (his files, supplied alongside the CIA, never
 packaged — same pattern as Build 0), plus our own
 PersistentSymbols.ini → data/Scripts/. SE1_10b.gro alone is NOT sufficient
 and is not the Build 1 data set. The TSE set stays the fallback.
+
+### Build 2 — argv fix + boot markers (Dec 3, 2026, Nate's explicit go-ahead)
+
+- **Symbolication landed the root cause** (phase1/symbolication-build1.md):
+  dumps 17/18 resolve against the ssam-tfe ELF to PC = `SDL_main`+0x10,
+  the instruction `ldr r2, [r1]` — i.e. `argv0 = argv[0]` in the
+  engine's main(), with argv == NULL and argc == 0. SDL's n3ds main
+  (SDL_n3ds_main.c:41) passes libctru's argc/argv straight through,
+  and a CIA launch provides neither. Ranked cause #3, proven. Every
+  observed fact fits: no build1.log, identical dumps, Build 0 (C,
+  argv-free) unaffected.
+- **Patches 07 + 08 applied** to the fgs working tree (all
+  PLATFORM_3DS-guarded, disjoint, 07 → 08 after 01–06):
+  07-bootmark.patch (BootMark3DS.h + constructor TU + 12 segment
+  markers C0…M12 writing sdmc:/sam3ds/boot.log) and
+  08-fix-bundle.patch (F1 argv guard — the fix; F2 SDL_Init split
+  with markers between subsystems; F4 compiled-in
+  sam_bAutoPlayDemos = FALSE; log name build2; banner "Build 2").
+  Two documented deviations from the 07/08 spec (in
+  symbolication-build1.md): F1 leaves the command line empty at
+  argc==0 (the stock desktop no-arg path) instead of passing a
+  literal "ssam"; F3 was dropped — this tree's PutString already
+  NULL-guards con_fLog and Initialize FatalErrors on fopen failure,
+  so the guard the spec asked for already exists.
+- **Cumulative tree diff regenerated**: phase1/fgs-working-tree.patch,
+  19 files, +359/−33 vs upstream fgs HEAD (was +276/−33 across 16).
+- **Build**: incremental rebuild in the cloned tree
+  phase1/build2/engine-build (build1 tree copied, cache paths
+  re-pointed). Verified in the artefact, not just the source: the new
+  SDL_main runs the M1 marker, then compares argv/argc and only then
+  loads argv[0] — the Build 1 fault instruction is unreachable with
+  argv==NULL; the marker constructor is in .init_array; all 12
+  marker strings + "Serious Sam 3DS Build 2" banner present.
+- **Packaged**: builds/sam3ds-BUILD2-178.cia (2,753,472 B) + .3dsx
+  variant. Title ID verified in-file: 0x00040000053A0300
+  (CTR-P-SAM3, UniqueId 0x53A03, 178 MB RSF) — installs alongside
+  Build 1. Packaging set in phase1/build2/packaging/; test card in
+  builds/test-card-build2.md.
+- **Nate's retest**: install Build 2 CIA, data folder unchanged,
+  launch / ~30 s sit / HOME / resume / exit; send back BOTH
+  sdmc:/sam3ds/boot.log and sdmc:/sam3ds/build2.log plus any new
+  dump; delete nothing. Plus the cheap check: a stray build1.log
+  inside sdmc:/sam3ds/data/ would mean Build 1's log path missed.

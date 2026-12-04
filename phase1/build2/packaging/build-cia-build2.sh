@@ -1,0 +1,109 @@
+#!/bin/bash
+# Serious Sam 3DS — Build 2 packaging.
+#
+# Takes the Phase 1 engine ELF (CMake target `ssam`, output name `ssam-tfe`,
+# linked with -specs=3dsx.specs) and produces, in ~/workspace/sam-3ds-port/builds/:
+#   sam3ds-BUILD2-178.cia   — installable CIA (178 MB RSF profile, FBI)
+#   sam3ds-BUILD2-178.3dsx  — Homebrew Launcher variant for early crashy
+#                             iterations (no install, runs from SD)
+#
+# Same makerom flow as repo/build0/build-cia.sh: smdhtool makes the .icn from
+# our own icon.png, makerom (built from Project_CTR source) packs ELF + RSF +
+# icon into the CIA. No banner (bannertool is unavailable in this
+# environment; Build 0 shipped the same way and installed fine via FBI).
+#
+# NO game data is ever packaged: the .gro files are supplied loose next to
+# the CIA and copied by hand to sdmc:/sam3ds/data/ (see sd-layout-build1.md).
+#
+# Title identity (see PACKAGING-STATUS.md for the rationale):
+#   Build 0 178 MB probe : UniqueId 0x53A00, CTR-P-SAM0, title 0x00040000053A0000
+#   Build 0 124 MB probe : UniqueId 0x53A01, CTR-P-SAM1, title 0x00040000053A0100
+#   Build 1                : UniqueId 0x53A02, CTR-P-SAM2, title 0x00040000053A0200
+#   Build 2 (this)       : UniqueId 0x53A03, CTR-P-SAM3, title 0x00040000053A0300
+# Build 2 gets its own title ID so it installs ALONGSIDE Builds 0/1 instead of
+# overwriting them — Nate keeps the known-good probe on his HOME menu.
+#
+# Usage:
+#   ./build-cia-build2.sh [path-to-ssam-tfe-elf]
+# With no argument, the script looks for the ELF in the Phase 1 engine build
+# tree (phase1/build2/engine-build/, any depth) and fails with instructions
+# if it is not there yet.
+set -euo pipefail
+
+PACKDIR="$(cd "$(dirname "$0")" && pwd)"
+SAMROOT="$HOME/workspace/sam-3ds-port"
+RSF="$PACKDIR/sam3ds-build2-178.rsf"
+ICON_PNG="$SAMROOT/repo/build0/icon.png"
+DIST="$PACKDIR/dist"
+OUT="$SAMROOT/builds"
+
+export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
+export DEVKITARM=$DEVKITPRO/devkitARM
+export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
+MAKEROM=${MAKEROM:-$SAMROOT/tools/project_ctr/makerom/bin/makerom}
+SMDHTOOL="$DEVKITPRO/tools/bin/smdhtool"
+DSXTOOL="$DEVKITPRO/tools/bin/3dsxtool"
+
+# --- resolve the ELF -------------------------------------------------------
+ELF="${1:-}"
+if [ -z "$ELF" ]; then
+  ELF="$(find "$SAMROOT/phase1/build2/engine-build" -name 'ssam-tfe' -type f 2>/dev/null | head -n 1 || true)"
+fi
+if [ -z "$ELF" ] || [ ! -f "$ELF" ]; then
+  echo "ERROR: engine ELF not found." >&2
+  echo "  Lane 1's build produces target 'ssam' (output name 'ssam-tfe') under:" >&2
+  echo "    $SAMROOT/phase1/build2/engine-build/" >&2
+  echo "  Pass its path explicitly:  $0 /path/to/ssam-tfe" >&2
+  exit 1
+fi
+# Sanity: refuse to package something that is not an ARM ELF.
+if ! file "$ELF" | grep -q 'ELF .*ARM'; then
+  echo "ERROR: $ELF does not look like an ARM ELF:" >&2
+  file "$ELF" >&2
+  exit 1
+fi
+
+# --- resolve the tools -----------------------------------------------------
+for tool in "$MAKEROM" "$SMDHTOOL" "$DSXTOOL"; do
+  if [ ! -x "$tool" ]; then
+    echo "ERROR: required tool missing or not executable: $tool" >&2
+    exit 1
+  fi
+done
+for f in "$RSF" "$ICON_PNG"; do
+  if [ ! -f "$f" ]; then
+    echo "ERROR: required input missing: $f" >&2
+    exit 1
+  fi
+done
+
+mkdir -p "$DIST" "$OUT"
+
+echo "=== Serious Sam 3DS Build 2 packaging ==="
+echo "ELF : $ELF"
+echo "RSF : $RSF (178MB profile, UniqueId 0x53A03, CTR-P-SAM3)"
+
+# --- icon (.icn / SMDH) ----------------------------------------------------
+# Same smdhtool invocation shape as Build 0. Short/long descriptions show on
+# the HOME menu / Homebrew Launcher.
+"$SMDHTOOL" --create "Serious Sam 3DS" "Build 2 - argv fix + boot markers" "Ghost" \
+  "$ICON_PNG" "$DIST/sam3ds-BUILD2-178.icn"
+
+# --- .3dsx (Homebrew Launcher variant) -------------------------------------
+# Cheap to emit and the fastest loop for crashy early iterations: copy to
+# sdmc:/3ds/ and run from the Homebrew Launcher, no FBI install each time.
+"$DSXTOOL" "$ELF" "$OUT/sam3ds-BUILD2-178.3dsx"
+echo "built: $OUT/sam3ds-BUILD2-178.3dsx"
+
+# --- CIA -------------------------------------------------------------------
+# banner: Build 1 ships without a HOME-menu banner animation, exactly like
+# Build 0 (bannertool not available); makerom accepts the NCCH without
+# -banner and the CIA installs fine via FBI.
+"$MAKEROM" -f cia -o "$OUT/sam3ds-BUILD2-178.cia" \
+  -elf "$ELF" -rsf "$RSF" -icon "$DIST/sam3ds-BUILD2-178.icn" \
+  -target t -ver 0
+echo "built: $OUT/sam3ds-BUILD2-178.cia"
+
+ls -la "$OUT"/sam3ds-BUILD2-178.*
+echo "Reminder: NO .gro data is in these packages. The TFE .gro set is supplied"
+echo "loose alongside and goes to sdmc:/sam3ds/data/ (see sd-layout-build1.md)."

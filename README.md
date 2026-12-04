@@ -59,6 +59,20 @@ links for the New 3DS**: a 4.83 MB ARM image on the 178 MB profile.
   fallback; the startup analysis (`phase1/startup-glue.md`) maps the boot
   path with file:line evidence.
 
+## Status: Build 2 (Dec 3, 2026) — Build 1's crash found and fixed
+
+Build 1 crashed on real hardware before writing any log. The crash dumps
+were symbolicated against the engine binary
+(`phase1/symbolication-build1.md`): the engine died on the first line of
+`main()` — `argv0 = argv[0]` — because a CIA launch hands the process
+argc==0, argv==NULL, which the stock code dereferences unconditionally.
+Build 2 (patches 07+08 in `phase1/patches/`) guards argv, adds startup
+boot markers (`sdmc:/sam3ds/boot.log`) bracketing every startup segment,
+splits the SDL subsystem inits, and compiles in
+`sam_bAutoPlayDemos = FALSE` so a safe boot never depends on a
+user-placed ini. It packages as CTR-P-SAM3 on the same 178 MB profile
+and awaits its hardware verdict: `phase1/build2/packaging/`.
+
 ## What's here
 
 - `docs/full-plan.md` — the full implementation plan.
