@@ -158,7 +158,7 @@ index b275985..8158866 100755
      if(NOT VITA)
          set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
 diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
-index ee6e516..2d54504 100644
+index ee6e516..190100c 100644
 --- a/Sources/Engine/Base/Console.cpp
 +++ b/Sources/Engine/Base/Console.cpp
 @@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
@@ -167,7 +167,7 @@ index ee6e516..2d54504 100644
  
 +#ifdef PLATFORM_3DS
 +  // print the build banner as line 1 of the log (house style)
-+  CPrintF("Serious Sam 3DS Build 7\n");
++  CPrintF("Serious Sam 3DS Build 8\n");
 +#else
    // print one dummy line on start
    CPrintF("\n");
@@ -193,7 +193,7 @@ index b8bda82..cd67ac6 100644
  
 diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
 new file mode 100644
-index 0000000..58cbf47
+index 0000000..3573a74
 --- /dev/null
 +++ b/Sources/Engine/Base/SDL/BootMark3DS.h
 @@ -0,0 +1,31 @@
@@ -214,7 +214,7 @@ index 0000000..58cbf47
 +}
 +#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
 +/* Build 4 death capture (patch 09): append one line to the engine log
-+ * (sdmc:/sam3ds/build7.log) with the boot markers' dependency-free
++ * (sdmc:/sam3ds/build8.log) with the boot markers' dependency-free
 + * open-append-flush-close discipline, so an abort/assert/terminate
 + * leaves its reason in the log instead of dying mute on the discarded
 + * stderr. Implemented in SeriousSam/BootMark3DS.cpp. */
@@ -609,7 +609,7 @@ index db79af1..179b8fe 100755
  #ifdef SE1_D3D
    else if( eAPI==GAT_D3D)
 diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
-index 56c5baa..c5c48f3 100755
+index 56c5baa..b1a9c9d 100755
 --- a/Sources/Engine/Graphics/GfxLibrary.cpp
 +++ b/Sources/Engine/Graphics/GfxLibrary.cpp
 @@ -16,6 +16,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -722,7 +722,7 @@ index 56c5baa..c5c48f3 100755
 +    static BOOL sam3ds_bSwapSkipLogged = FALSE;
 +    if( !sam3ds_bSwapSkipLogged) {
 +      sam3ds_bSwapSkipLogged = TRUE;
-+      CPrintF( TRANS("SAM3DS B7 swap skipped: pvp not the active viewport (no endframe)\n"));
++      CPrintF( TRANS("SAM3DS B8 swap skipped: pvp not the active viewport (no endframe)\n"));
 +    }
 +#endif
      return;
@@ -800,7 +800,7 @@ index 68dd196..02f9336 100755
  
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.cpp b/Sources/Engine/Graphics/Gfx_CTR.cpp
 new file mode 100644
-index 0000000..446f0e6
+index 0000000..b82bca3
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.cpp
 @@ -0,0 +1,399 @@
@@ -920,10 +920,10 @@ index 0000000..446f0e6
 +    // queue never clears, and submissions accumulate until the guard
 +    // fires. Recover explicitly: force-end citro3d's frame and retry
 +    // once; only claim a frame when citro3d agrees there is one.
-+    CPrintF( TRANS("SAM3DS B7 beginframe-false: recovering via FrameEnd+retry\n"));
++    CPrintF( TRANS("SAM3DS B8 beginframe-false: recovering via FrameEnd+retry\n"));
 +    C3D_FrameEnd( 0);
 +    if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
-+      CPrintF( TRANS("SAM3DS B7 beginframe-false: retry failed, frame not opened\n"));
++      CPrintF( TRANS("SAM3DS B8 beginframe-false: retry failed, frame not opened\n"));
 +      return FALSE;
 +    }
 +  }
@@ -975,7 +975,7 @@ index 0000000..446f0e6
 +{
 +  if( !CTR_bInFrame) return;
 +  if( CTR_ctGxSinceBegin < CTR_GX_BUDGET) return;
-+  CPrintF( TRANS("SAM3DS B7 gx-budget reset at %s (gxsub was %d)\n"),
++  CPrintF( TRANS("SAM3DS B8 gx-budget reset at %s (gxsub was %d)\n"),
 +           strSite, (int)CTR_ctGxSinceBegin);
 +  C3D_FrameEnd( 0);
 +  CTR_bInFrame = FALSE;
@@ -997,7 +997,7 @@ index 0000000..446f0e6
 +  // endframe in the menu -- DoMenu's two relocks -- and ZERO
 +  // stale-frame lines, which no longer exist as a code path).
 +  if( CTR_ctFramesEnded<=120) {
-+    CPrintF( TRANS("SAM3DS B7 endframe %d\n"), (int)CTR_ctFramesEnded);
++    CPrintF( TRANS("SAM3DS B8 endframe %d\n"), (int)CTR_ctFramesEnded);
 +  } else if( (CTR_ctFramesEnded % 300)==0) {
 +    CPrintF( TRANS("SAM3DS HB frame=%d gxsub=%d rebegins=%d\n"),
 +             (int)CTR_ctFramesEnded, (int)CTR_ctGxSinceBegin,
@@ -1473,10 +1473,10 @@ index b9b3790..5fdd8e7 100755
    {
 diff --git a/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
 new file mode 100644
-index 0000000..0a5e637
+index 0000000..da4090b
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
-@@ -0,0 +1,1063 @@
+@@ -0,0 +1,1118 @@
 +/*
 + * Gfx_wrapper_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
 + *
@@ -1496,10 +1496,16 @@ index 0000000..0a5e637
 + *  - Matrices are composed on CPU (MVP = projection x view) and folded
 + *    into PICA200 conventions at upload: framebuffer tilt
 + *    (x' = y, y' = -x) and the depth-range remap (z' = a*z + b*w,
-+ *    a = -(far-near)/2, b = 1-(near+far)/2), which inverts depth --
-+ *    hence the flipped depth-compare table below. (Same folds as the
-+ *    JK project's gl-layer; the Jak renderer confirms the convention
-+ *    on hardware: libctru matrices + GPU_GREATER + clear depth 0.)
++ *    a = (far-near)/2, b = (near+far)/2 - 1), which maps GL NDC z
++ *    [-1,+1] into PICA's clip range [-1,0] (near -> -1, far -> 0).
++ *    Depth is inverted in the BUFFER (post-clip), hence the flipped
++ *    depth-compare table below and the far clear of 0. Build 8 note:
++ *    through Build 7 the remap constants were sign-flipped and
++ *    produced clip z/w = +1 at the near plane -- outside PICA's clip
++ *    volume, so all geometry was hardware-clipped (see
++ *    crash-analysis-build7.md). The clip fold and the buffer
++ *    inversion are separate conventions; only the clip fold was
++ *    wrong.
 + *  - Textures: engine uploads packed RGBA32 + full mip chain; we
 + *    convert (Build 3: everything to GPU_RGBA8), Morton-swizzle each
 + *    level into heap staging and C3D_TexLoadImage it -- never a CPU
@@ -1585,9 +1591,21 @@ index 0000000..0a5e637
 +  FLOAT afMVP[16];
 +  CTR_MtxMultiply( afMVP, CTR_afProj, CTR_afView);
 +
-+  // PICA folds (see header): tilt rows, then z-row remap from depth range
-+  const FLOAT fA = -(GFX_fMaxDepthRange - GFX_fMinDepthRange) * 0.5f;
-+  const FLOAT fB = 1.0f - (GFX_fMinDepthRange + GFX_fMaxDepthRange) * 0.5f;
++  // PICA folds (see header): tilt rows, then z-row remap from depth range.
++  // Build 8 (patch 14, crash-analysis-build7.md): the remap constants
++  // were SIGN-FLIPPED through Build 7 -- they delivered the inverted
++  // DEPTH-BUFFER value (1.0 at near) where a CLIP coordinate was
++  // required. PICA200 clips z to [-w, 0] (citro3d Mtx_PerspTilt maps
++  // near -> -1, far -> 0; the JK layer's hardware-proven lesson), so
++  // every vertex the backend ever submitted landed at clip z/w = +1.0
++  // (GL near) and was hardware-clipped; only the GX clears (which
++  // bypass clipping) ever reached the screen -- the stable green of
++  // Build 7. Correct map: GL NDC [-1,+1] -> PICA clip [-1,0], i.e.
++  // z' = ((z_ndc - 1)/2) * w. The depth-buffer inversion itself is
++  // real and UNCHANGED: it lives in the flipped compare table and the
++  // far clear of 0, which operate post-clip and stay as they are.
++  const FLOAT fA =  (GFX_fMaxDepthRange - GFX_fMinDepthRange) * 0.5f;
++  const FLOAT fB =  (GFX_fMinDepthRange + GFX_fMaxDepthRange) * 0.5f - 1.0f;
 +  FLOAT afFold[16];
 +  for( INDEX j=0; j<4; j++) {
 +    afFold[0*4+j] =  afMVP[1*4+j];                    // x' =  y
@@ -2124,6 +2142,36 @@ index 0000000..0a5e637
 +    ctF1Draws++;
 +    CPrintF( TRANS("SAM3DS F1 draw vtx%d idx%d\n"), (int)ctVtx, (int)ctIdx);
 +  }
++
++  // patch 14 CLIPLOG (Build 8, JK CLIPLOG style): for the first 32
++  // draws, log the bound texture + state and the FIRST vertex's
++  // clip-space position recomputed on CPU with the exact fold
++  // CTR_UploadMatrices ships (tilt + z remap). All values are
++  // milli-integers (x1000) -- CPrintF float support is not assumed.
++  // Build 7 prediction for this log was z/w = +1000 (clipped);
++  // Build 8 must show z/w = -1000 for the menu's z=0 vertices.
++  static INDEX ctClipLog = 0;
++  if( ctClipLog<32) {
++    ctClipLog++;
++    FLOAT afMVP[16];
++    CTR_MtxMultiply( afMVP, CTR_afProj, CTR_afView);
++    const FLOAT fA =  (GFX_fMaxDepthRange - GFX_fMinDepthRange) * 0.5f;
++    const FLOAT fB =  (GFX_fMinDepthRange + GFX_fMaxDepthRange) * 0.5f - 1.0f;
++    const GFXVertex4 &v0 = CTR_pvtxArray[0];
++    const FLOAT fCx =  afMVP[1*4+0]*v0.x + afMVP[1*4+1]*v0.y + afMVP[1*4+2]*v0.z + afMVP[1*4+3];
++    const FLOAT fCy = -(afMVP[0*4+0]*v0.x + afMVP[0*4+1]*v0.y + afMVP[0*4+2]*v0.z + afMVP[0*4+3]);
++    const FLOAT fCz =  fA*(afMVP[2*4+0]*v0.x + afMVP[2*4+1]*v0.y + afMVP[2*4+2]*v0.z + afMVP[2*4+3])
++                     + fB*(afMVP[3*4+0]*v0.x + afMVP[3*4+1]*v0.y + afMVP[3*4+2]*v0.z + afMVP[3*4+3]);
++    const FLOAT fCw =  afMVP[3*4+0]*v0.x + afMVP[3*4+1]*v0.y + afMVP[3*4+2]*v0.z + afMVP[3*4+3];
++    CTRTexObj *ptxLog = CTR_apBoundTex[0];
++    CPrintF( TRANS("SAM3DS B8 CLIPLOG tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
++             (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
++             (int)(ptxLog!=NULL && ptxLog->bAllocated),
++             (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
++             (int)(v0.x*1000), (int)(v0.y*1000), (int)(v0.z*1000),
++             (int)(fCx*1000), (int)(fCy*1000), (int)(fCz*1000), (int)(fCw*1000),
++             (int)((fCw!=0.0f ? fCz/fCw : 0.0f)*1000));
++  }
 +  CTR_GxBudgetCheck( "draw");
 +  C3D_DrawElements( GPU_TRIANGLES, ctIdx, C3D_UNSIGNED_SHORT, pidxStage);
 +
@@ -2218,7 +2266,7 @@ index 0000000..0a5e637
 +  static INDEX ctB7GenLogged = 0;
 +  if( ctB7GenLogged<40) {
 +    ctB7GenLogged++;
-+    CPrintF( TRANS("SAM3DS B7 texgen name=%u\n"), (unsigned)ulTexObject);
++    CPrintF( TRANS("SAM3DS B8 texgen name=%u\n"), (unsigned)ulTexObject);
 +  }
 +}
 +
@@ -2269,7 +2317,7 @@ index 0000000..0a5e637
 +  if( pulTexture==NULL || pixWidth<=0 || pixHeight<=0) {
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B7 upload dropped: bad source (data=%p %dx%d)\n"),
++      CPrintF( TRANS("SAM3DS B8 upload dropped: bad source (data=%p %dx%d)\n"),
 +               (void*)pulTexture, (int)pixWidth, (int)pixHeight);
 +    }
 +    return;
@@ -2281,7 +2329,7 @@ index 0000000..0a5e637
 +    // backend would upload into texture 0, i.e. nowhere, too)
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B7 upload dropped: nothing bound on unit %d\n"),
++      CPrintF( TRANS("SAM3DS B8 upload dropped: nothing bound on unit %d\n"),
 +               (int)GFX_iActiveTexUnit);
 +    }
 +    return;
@@ -2404,10 +2452,17 @@ index 0000000..0a5e637
 +      free( pubStage);
 +      break;   // do not upload from a stomped buffer
 +    }
-+    // Build 5: each level is one GX queue entry -- book it, and let
-+    // the budget force-cycle the frame between levels if a texture
-+    // burst is filling the queue (crash-analysis-build4.md).
-+    CTR_GxBudgetCheck( "upload-level");
++    // Build 8 (patch 14, crash-analysis-build7.md): NO budget check
++    // inside the level loop. The Build 5 placement let the force-cycle
++    // split a texture's mip chain across two frames (it fired twice
++    // in Build 7's first frame). Lane A's citro3d source audit closed
++    // the premise too: our textures live in LINEAR memory, so
++    // C3D_TexLoadImage is a synchronous CPU memcpy -- zero GX queue
++    // entries -- and C3D_TexFlush + the FrameEnd linear-heap flush
++    // make the data GPU-visible regardless of frame boundaries. The
++    // budget check at this function's entry ("upload") still bounds
++    // the frame; the per-level CTR_GxSubmit bookkeeping is kept as
++    // conservative accounting for genuinely queue-consuming work.
 +    C3D_TexLoadImage( &ptx->tex, pubStage, GPU_TEXFACE_2D, iLevel);
 +    CTR_GxSubmit( 1);
 +    free( pubStage);
@@ -2479,12 +2534,12 @@ index 0000000..0a5e637
 +  // the Build 6 instances of this line were the probe binds of
 +  // TEX_CONSTANT textures whose handles ctr_DeleteTexture failed to
 +  // reset (fixed in ctr_DeleteTexture above); the marker stays,
-+  // rebranded B7 with the cap raised 10 -> 40, in case any other
++  // rebranded B8 with the cap raised 10 -> 40, in case any other
 +  // stale-handle path exists.
 +  static INDEX ctB7BindBad = 0;
 +  if( CTR_apBoundTex[GFX_iActiveTexUnit]==NULL && ctB7BindBad<40) {
 +    ctB7BindBad++;
-+    CPrintF( TRANS("SAM3DS B7 bind unresolved tex name=%u (unit %d)\n"),
++    CPrintF( TRANS("SAM3DS B8 bind unresolved tex name=%u (unit %d)\n"),
 +             (unsigned)ulTexObject, (int)GFX_iActiveTexUnit);
 +  }
 +  MimicTexParams_CTR( tpLocal);
@@ -2881,7 +2936,7 @@ index ee781d3..3c76f26 100755
          "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
 diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
 new file mode 100644
-index 0000000..3e7e65f
+index 0000000..a6b330d
 --- /dev/null
 +++ b/Sources/SeriousSam/BootMark3DS.cpp
 @@ -0,0 +1,112 @@
@@ -2899,7 +2954,7 @@ index 0000000..3e7e65f
 +  // file is appended across runs, so the banner also separates runs).
 +  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
 +  if (f != NULL) {
-+    fprintf(f, "SAM3DS BUILD 7 (texture load fix + idempotent frame begin)\n");
++    fprintf(f, "SAM3DS BUILD 8 (z-fold clip fix + CLIPLOG)\n");
 +    fflush(f);
 +    fclose(f);
 +  }
@@ -2922,7 +2977,7 @@ index 0000000..3e7e65f
 +
 +void Sam3dsDeathLog(const char *strLine)
 +{
-+  FILE *f = fopen("sdmc:/sam3ds/build7.log", "a");
++  FILE *f = fopen("sdmc:/sam3ds/build8.log", "a");
 +  if (f == NULL) return;
 +  fputs(strLine, f);
 +  fflush(f);
@@ -2954,7 +3009,7 @@ index 0000000..3e7e65f
 +}
 +
 +/* Strong override of newlib's __assert_func (a weak symbol there):
-+ * name the assertion in build7.log, then take the stock abort path.
++ * name the assertion in build8.log, then take the stock abort path.
 + * Verified to win at link time via nm on the Build 4 ELF (see
 + * phase2/work-log.md); the fallback would be -Wl,--wrap=__assert_func. */
 +extern "C" void __assert_func(const char *file, int line,
@@ -3047,7 +3102,7 @@ index 78b7ce6..4c3f2fb 100644
    SE_UpdateWindowHandle( _hwndMain);
    _pixLastSizeI = pixSizeI;
 diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
-index 35cf583..81647d9 100755
+index 35cf583..60e8167 100755
 --- a/Sources/SeriousSam/SeriousSam.cpp
 +++ b/Sources/SeriousSam/SeriousSam.cpp
 @@ -28,10 +28,21 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
@@ -3177,8 +3232,8 @@ index 35cf583..81647d9 100755
 +  // raw relative opens that bypass the stream layer (splash.bmp, ...).
 +  chdir("sdmc:/sam3ds/data");
 +  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
-+  // i.e. sdmc:/sam3ds/build7.log with the 3DS user dir.
-+  _strLogFile = "build7";
++  // i.e. sdmc:/sam3ds/build8.log with the 3DS user dir.
++  _strLogFile = "build8";
 +#endif
 +
  #ifdef PLATFORM_UNIX
@@ -3360,7 +3415,7 @@ index 35cf583..81647d9 100755
 +    if( !bMenuActive && _gmRunningGameMode==GM_NONE
 +        && (_pGame->gm_csConsoleState==CS_OFF || _pGame->gm_csConsoleState==CS_TURNINGOFF)) {
 +      StartMenus();
-+      CPrintF( TRANS("SAM3DS B7 menus started (per-frame gate)\n"));
++      CPrintF( TRANS("SAM3DS B8 menus started (per-frame gate)\n"));
 +    }
 +#endif
      // notify game whether menu is active
@@ -3379,7 +3434,7 @@ index 35cf583..81647d9 100755
  int main(int argc, char **argv)
  {
 +  SAM3DS_BOOTMARK("M1-main");
-+  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build7.log
++  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build8.log
    #ifdef BETAEXPIRE
      // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
      check_beta();
@@ -3448,7 +3503,7 @@ index 35cf583..81647d9 100755
 +    // SAM3DS (patch 12): a NULL vp_hWnd makes CViewPort::SwapBuffers()
 +    // a no-op and silently kills frame pairing (Builds 3-5). Print the
 +    // handles so the state is on record in every future log.
-+    CPrintF( TRANS("SAM3DS B7 canvas: hwndMain=%p vp_hWnd=%p\n"),
++    CPrintF( TRANS("SAM3DS B8 canvas: hwndMain=%p vp_hWnd=%p\n"),
 +             (void*)_hwndMain,
 +             (pvpViewPort!=NULL) ? (void*)pvpViewPort->vp_hWnd : NULL);
 +#endif

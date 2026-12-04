@@ -40,11 +40,21 @@ libctru matrices + `GPU_GREATER` + clear depth 0):
    rotated: `x' = y, y' = -x`. (JK lists the sign as a hardware-verify
    item; if Build 3 comes up rotated, the fix is one line in
    CTR_UploadMatrices plus the viewport/scissor swap in LockDrawPort.)
-2. **Depth inversion**: `z' = a*z + b*w` with `a = -(far-near)/2`,
-   `b = 1-(near+far)/2` from the engine's depth range — GL NDC z lands in
-   PICA's range with 1.0 at the near plane, so depth compares are emitted
-   **flipped** (LESS->GREATER, LEQUAL->GEQUAL, GREATER->LESS,
-   GEQUAL->LEQUAL; EQUAL/NEVER/ALWAYS unchanged) and far clears write 0.
+2. **Depth handling (CORRECTED in Build 8 — the original text of this
+   item was the Build 3–7 bug)**: two separate conventions were
+   conflated. (a) **Clip fold**: `z' = a*z + b*w` with
+   `a = (far-near)/2`, `b = (near+far)/2 - 1` from the engine's depth
+   range — GL NDC z [-1,+1] maps into PICA's **clip** range [-1, 0]
+   (near -> -1, far -> 0; citro3d's Mtx_PerspTilt convention, the JK
+   layer's hardware-proven lesson). The original constants
+   (`a = -(far-near)/2`, `b = 1-(near+far)/2`) delivered the inverted
+   depth-BUFFER value (1.0 at near) as a clip coordinate, putting every
+   vertex at clip z/w = +1.0 — outside the volume, hardware-clipped;
+   only GX clears ever showed (Builds 3–7). (b) **Buffer inversion**:
+   post-clip, PICA derives depth with near ~= 1, far = 0, so depth
+   compares are emitted **flipped** (LESS->GREATER, LEQUAL->GEQUAL,
+   GREATER->LESS, GEQUAL->LEQUAL; EQUAL/NEVER/ALWAYS unchanged) and
+   far clears write 0. That part was always correct and is unchanged.
 3. **Viewport/scissor**: axes swapped (JK's convention) in LockDrawPort.
 4. **Texture layout**: per-level Morton (Z-order) swizzle into heap
    staging, uploaded with `C3D_TexLoadImage`. **Never** a CPU write into

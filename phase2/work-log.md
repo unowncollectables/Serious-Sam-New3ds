@@ -226,3 +226,36 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
     menu visible at boot untouched? flicker gone? text legible?
     DOWN selection visibly moving?
 - Awaiting Nate's hardware verdict on Build 7.
+- Build 7 hardware verdict (Nate): STABLE GREEN, flicker GONE (zero
+  stale-frame lines; pairing fix hardware-proven), menu audible,
+  frames present cleanly but contain only the Fill.
+  (phase2/hardware-verdict-build7.md.)
+- Build 8 inquest (patch 14, phase2/crash-analysis-build7.md): two
+  parallel lanes. Lane B PROVED the root cause by arithmetic: the
+  depth fold in CTR_UploadMatrices delivered the inverted
+  depth-BUFFER value (1.0 at near) as the CLIP coordinate — every
+  vertex landed at clip z/w = +1.0, outside PICA's [-w, 0] volume,
+  and was hardware-clipped; GX clears bypass clipping, so only the
+  green Fill has ever reached the screen. Lane A PROVED the uploads
+  genuine (linear-memory TexLoadImage = synchronous memcpy +
+  TexFlush; FrameEnd flushes the whole linear heap) and exonerated
+  the GX budget mechanistically (an upload costs zero GX entries).
+  Draw submission, bind-at-draw, depth test, clear ordering, TEV,
+  viewport, culling all exonerated with evidence.
+  - Fix (patch 14): fold constants sign-flipped (GL NDC [-1,+1] ->
+    PICA clip [-1,0]; depth-func flip + far clear 0 untouched);
+    CLIPLOG marker (first 32 draws: bound tex + CPU-recomputed clip
+    xyzw/z/w in milli) added to ctr_DrawElements; the in-loop
+    "upload-level" budget check deleted (entry check + counting
+    kept). renderer-design.md fold item corrected (marked as the
+    Build 3-7 bug). Markers rebranded B8. Identity: banner "SAM3DS
+    BUILD 8 (z-fold clip fix + CLIPLOG)", engine log build8.log,
+    Console.cpp first line Build 8. Verified in the compiled ELF
+    (CLIPLOG + B8 strings present; "upload-level"/B7 strings absent).
+    ELF 12,387,560 B, preserved as phase2/runs/ssam-tfe-BUILD8.elf.
+  - Packaged: builds/sam3ds-BUILD8-178.cia (CTR-P-SAM9, UniqueId
+    0x53A09, title 0x00040000053A0900 verified in-file, SAM8 absent)
+    + .3dsx. Test card: builds/test-card-build8.md — key questions:
+    menu visible at boot untouched? text legible? DOWN selection
+    visibly moving? CLIPLOG z/w must read -1000.
+- Awaiting Nate's hardware verdict on Build 8.
