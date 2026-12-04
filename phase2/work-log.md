@@ -95,3 +95,41 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
     NCCH region, SAM4 ID absent) + .3dsx (4,632,888 B). Test card:
     builds/test-card-build4.md.
 - Awaiting Nate's hardware verdict on Build 4.
+- **BUILD 5 EXECUTED** (Dec 3, 2026) — Build 4 verdict analysis +
+  frame-discipline fix (phase2/crash-analysis-build4.md, patch spec
+  phase2/patches/11-build5.md):
+  - Dump 22 symbolicated against the preserved Build 4 ELF
+    (phase2/runs/ssam-tfe-BUILD4.elf): PC = libctru `svcBreak`,
+    LR = **gxCmdQueueAdd, gxqueue.c:66 — the SAME full-queue guard
+    as Build 3**, chain submitGxCommand ← C3D_FrameBufClear ←
+    CDrawPort::Fill in DoGame (disasm-proven return after the Fill
+    call). Build 4's achievement stands: frame 1 COMPLETED (lock →
+    fill → modeinfo → draw → console → swap → frame2); the repeating
+    104v/156i draw is PrintDisplayModeInfo's text (26 glyph quads),
+    NOT the menu (bMenuRendering was FALSE on frame 1). The
+    death-capture hooks did not fire — libctru calls svcBreak
+    directly, bypassing abort/__assert_func/terminate — and the
+    frame-1-only markers + 8-print caps left the dying frames
+    unobserved, so the exact accumulation path is recorded as NOT
+    provable; ranked: (1) frame pairing broke after the logged
+    window (CTR_bInFrame stuck, clears/uploads accumulating in one
+    open citro3d frame), (2) the first menu frame's texture-upload
+    burst as accelerant.
+  - Fix (mechanism-level): CTR_BeginFrame is self-healing (ends a
+    stale open frame itself, logged); a backend GX submission
+    budget (count since last begin; force-cycle End+Begin without
+    repaint at 20, guard is 32) checked at clears, uploads (per
+    level) and draws; death capture extended to the svcBreak class
+    via -Wl,--wrap=svcBreak (libctru's svc.o is monolithic, so no
+    strong override) — **verified in the Build 5 ELF:
+    gxCmdQueueAdd's panic path branches to __wrap_svcBreak**;
+    markers extended to the first 60 frames + endframe markers +
+    300-frame heartbeat; draw/upload caps 8 → 200.
+  - Identity: banner "SAM3DS BUILD 5 (GAT_CTR renderer + B5 frame
+    discipline)", engine log build5.log. ELF 12,386,812 B.
+    Packaged: builds/sam3ds-BUILD5-178.cia (2,779,072 B,
+    **CTR-P-SAM6, UniqueId 0x53A06, title ID 0x00040000053A0600
+    verified in-file** — BE in TMD region, LE + product code in
+    NCCH region, SAM5 absent) + .3dsx (4,633,996 B). Test card:
+    builds/test-card-build5.md.
+- Awaiting Nate's hardware verdict on Build 5.
