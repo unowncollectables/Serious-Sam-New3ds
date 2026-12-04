@@ -1,0 +1,2927 @@
+diff --git a/Sources/CMakeLists.txt b/Sources/CMakeLists.txt
+index b275985..27dfc7e 100755
+--- a/Sources/CMakeLists.txt
++++ b/Sources/CMakeLists.txt
+@@ -11,6 +11,7 @@ option(USE_CCACHE "Set to ON to use ccache if present in the system" ${USE_CCACH
+ 
+ option(STATIC_GAMELIBS "Link Game/Entities/Shaders libs into the main ELF" Off)
+ option(STATIC_LIBVORBIS "Link libvorbis/libogg into the main ELF" On)
++option(N3DS "Compile for Nintendo 3DS (devkitARM/libctru)" FALSE)
+ 
+ # fallback for cmake versions without add_compile_options # RAKE! Borrowed from dhewm3 project
+ if(NOT COMMAND add_compile_options)
+@@ -43,6 +44,20 @@ if(VITA)
+     set(USE_ASM FALSE)
+ endif()
+ 
++if(N3DS)
++    # SAM3DS: New 3DS — no dynamic loading on device; everything static,
++    # portable C only (x86 asm paths are meaningless on ARM11).
++    set(STATIC_GAMELIBS TRUE)
++    set(STATIC_LIBVORBIS TRUE)
++    set(USE_ASM FALSE)
++    # SAM3DS: devkitPro portlibs ships no float libvorbis for 3DS — only
++    # Tremor (libvorbisidec, integer decoder, in portlibs). The engine has
++    # a first-class USE_TREMOR path (tremor/ivorbisfile.h, tremor ov_read
++    # signature), and integer decode suits ARM11. Cache-FORCE because the
++    # option() declaration for USE_TREMOR comes later in this file.
++    set(USE_TREMOR TRUE CACHE BOOL "Use Tremor instead of Vorbis" FORCE)
++endif()
++
+ if(STATIC_GAMELIBS)
+     add_definitions(-DSTATIC_GAMELIBS=1)
+ endif()
+@@ -120,11 +135,17 @@ if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_CO
+ 		# on the vita we only want fPIC on shared libraries
+ 		add_compile_options(-fPIC)
+ 	endif()
+-	if(NOT PANDORA AND NOT PYRA AND NOT VITA AND NOT (MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
++	if(NOT PANDORA AND NOT PYRA AND NOT VITA AND NOT (MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64") AND NOT (CMAKE_SYSTEM_PROCESSOR MATCHES "^arm"))
++		# SAM3DS: -march=native is meaningless/harmful when cross-compiling
++		# for ARM (New 3DS); the toolchain file supplies the arch flags.
+ 		add_compile_options(-march=native)
+ 	endif()
+ 	if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm.*")
+-		if(PYRA)
++		if(N3DS)
++		# SAM3DS: ARM11 MPCore has VFPv2 and no NEON; the toolchain file
++		# supplies the arch flags (-march=armv6k -mfloat-abi=hard).
++		add_compile_options(-fsigned-char)
++		elseif(PYRA)
+ 		add_compile_options(-mfpu=neon-vfpv4)
+ 		add_compile_options(-mcpu=cortex-a15)
+ 		add_compile_options(-mfloat-abi=hard)
+@@ -227,6 +248,23 @@ if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_CO
+     		add_definitions(-DPRAGMA_ONCE=1)
+     		add_compile_options(-fno-short-enums -fno-optimize-sibling-calls)
+     		list(APPEND ADDITIONAL_ENGINE_SRCS Engine/Base/PSVita/PSVitaInput.cpp)
++    elseif(N3DS)
++    		# SAM3DS: PLATFORM_UNIX is what makes Engine/Base/Types.h map
++    		# the MSVC types (__int64/__uint64, WINAPI, stricmp, ...) —
++    		# without it the build dies in the __int64 cascade.
++    		add_definitions(-DPLATFORM_UNIX=1)
++    		add_definitions(-DPLATFORM_3DS=1)
++    		add_definitions(-D_FILE_OFFSET_BITS=64)
++    		add_definitions(-D_LARGEFILE_SOURCE=1)
++    		add_definitions(-DPRAGMA_ONCE=1)
++		# SAM3DS (patch 07): boot-marker TU -- its prioritized
++		# constructor is the earliest our-code hook in the binary
++		# (see Engine/Base/SDL/BootMark3DS.h).
++		list(APPEND ADDITIONAL_ENGINE_SRCS SeriousSam/BootMark3DS.cpp)
++		# SAM3DS (Phase 2): citro3d driver glue for the GAT_CTR backend
++		# (the wrapper pointers themselves are in Gfx_wrapper_CTR.cpp,
++		# included by Gfx_wrapper.cpp).
++		list(APPEND ADDITIONAL_ENGINE_SRCS Engine/Graphics/Gfx_CTR.cpp)
+ 	endif()
+ 	
+         if(MACOSX OR LINUX OR FREEBSD)
+@@ -761,6 +799,12 @@ if(USE_SINGLE_THREAD)
+  set(SYNCHRO_SRCS
+     Engine/Base/NullSynchronization.cpp  # single threaded.
+  )
++elseif(N3DS)
++ # SAM3DS: devkitPro's 3DS libc has no pthread; SDL's n3ds backend supplies
++ # mutexes/threads over libctru, so use the engine's SDL synchronization.
++ set(SYNCHRO_SRCS
++    Engine/Base/SDL/SDLSynchronization.cpp
++ )
+ else()
+  #!! TODO Win32/Linux case
+  set(SYNCHRO_SRCS
+@@ -1010,9 +1054,21 @@ if(STATIC_GAMELIBS)
+     target_link_libraries(ssam -Wl,--whole-archive ${ENTITIESMPLIB} ${GAMEMPLIB} ${SHADERSLIB} -Wl,--no-whole-archive)
+ endif()
+ if(STATIC_LIBVORBIS)
+-    target_link_libraries(ssam vorbisfile vorbis ogg)
++    if(N3DS)
++        # SAM3DS: Tremor replaces the vorbisfile/vorbis pair, but its
++        # vorbisfile.c still consumes libogg (ogg_stream_*/ogg_sync_*/
++        # oggpack_*), which portlibs provides — so: vorbisidec + ogg.
++        target_link_libraries(ssam vorbisidec ogg)
++    else()
++        target_link_libraries(ssam vorbisfile vorbis ogg)
++    endif()
+ endif()
+ target_link_libraries(ssam engine_safemath)
++if(N3DS)
++    # SAM3DS (Phase 2): citro3d for the GAT_CTR renderer (libctru comes
++    # in via the 3dsx specs, citro3d does not).
++    target_link_libraries(ssam citro3d)
++endif()
+ add_dependencies(ssam ParseEntities)
+ # Make symbols in the main executable available to dynamic objects
+ set_target_properties(ssam PROPERTIES ENABLE_EXPORTS ON)
+@@ -1117,6 +1173,38 @@ if(VITA)
+     )
+ endif()
+ 
++if(N3DS)
++    # SAM3DS: link the New 3DS executable. SDL2 is our own ARM11 build of
++    # upstream SDL2 (n3ds backend); SAM3DS_SDL2_PREFIX points at its install
++    # tree (lib/libSDL2.a, include/SDL2). Its headers must win over the
++    # bundled External/SDL2 headers, hence BEFORE.
++    set(SAM3DS_SDL2_PREFIX "${CMAKE_SOURCE_DIR}/../../../tools/SDL2-3ds-install"
++        CACHE PATH "Install prefix of the ARM11 SDL2 build for 3DS")
++    include_directories(BEFORE "${SAM3DS_SDL2_PREFIX}/include/SDL2")
++    # SAM3DS: libctru ships the BSD-socket compatibility headers the
++    # PLATFORM_UNIX network code includes (<netdb.h>, <sys/socket.h>,
++    # <netinet/in.h>, <arpa/inet.h>), but nothing put its include dir on
++    # the compile line (3dsx.specs only affects the link). DEVKITPRO is
++    # set by the toolchain file.
++    include_directories("${DEVKITPRO}/libctru/include")
++    # SAM3DS: the toolchain adds no -L paths and 3dsx.specs does not add
++    # any either, so -lctru/-lz/-lvorbisidec were unfindable at link time.
++    target_link_directories(ssam PRIVATE
++        "${DEVKITPRO}/libctru/lib"
++        "${DEVKITPRO}/portlibs/3ds/lib"
++    )
++    set_target_properties(ssam PROPERTIES LINK_FLAGS "-specs=3dsx.specs")
++    target_link_libraries(ssam
++        # SAM3DS: libSDL2main.a provides the n3ds main() shim that calls
++        # SDL_main; without it the link dies on undefined `main`.
++        "${SAM3DS_SDL2_PREFIX}/lib/libSDL2main.a"
++        "${SAM3DS_SDL2_PREFIX}/lib/libSDL2.a"
++        "z"
++        "ctru"
++        "m"
++    )
++endif()
++
+ if(TFE)
+     if(NOT VITA)
+         set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
+diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
+index ee6e516..9e5beb2 100644
+--- a/Sources/Engine/Base/Console.cpp
++++ b/Sources/Engine/Base/Console.cpp
+@@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
+     FatalError("%s", strerror(errno));
+   }
+ 
++#ifdef PLATFORM_3DS
++  // print the build banner as line 1 of the log (house style)
++  CPrintF("Serious Sam 3DS Build 2\n");
++#else
+   // print one dummy line on start
+   CPrintF("\n");
++#endif
+ }
+ 
+ // Get current console buffer.
+diff --git a/Sources/Engine/Base/ParsingSymbols.h b/Sources/Engine/Base/ParsingSymbols.h
+index b8bda82..cd67ac6 100644
+--- a/Sources/Engine/Base/ParsingSymbols.h
++++ b/Sources/Engine/Base/ParsingSymbols.h
+@@ -35,7 +35,10 @@ void yy_delete_buffer(YY_BUFFER_STATE b);
+ // declarations for recursive shell script parsing
+ #define SHELL_MAX_INCLUDE_LEVEL 64 // this is both for includes _and_ nested parsing!
+ 
+-extern int _bExecNextBlock;
++// SAM3DS: was "extern int" — the definition in Shell.cpp is BOOL (int32_t),
++// which is a distinct type from int where int32_t is spelled "long"
++// (newlib/devkitARM), giving a conflicting-declaration error.
++extern BOOL _bExecNextBlock;
+ 
+ #define YY_NEVER_INTERACTIVE 1
+ 
+diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
+new file mode 100644
+index 0000000..4ae8791
+--- /dev/null
++++ b/Sources/Engine/Base/SDL/BootMark3DS.h
+@@ -0,0 +1,20 @@
++/* SAM3DS Build 2 boot markers: one line per startup segment, appended
++ * to sdmc:/sam3ds/boot.log, open-write-fflush-close per call so a hard
++ * crash loses at most the in-flight marker. The LAST marker present
++ * brackets the fault to the segment that follows it. */
++#ifndef SAM3DS_BOOTMARK_H
++#define SAM3DS_BOOTMARK_H
++#ifdef PLATFORM_3DS
++#include <stdio.h>
++static inline void Sam3dsBootMark(const char *seg) {
++  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
++  if (f == NULL) return;            /* absence of all markers is data too */
++  fprintf(f, "MARK %s\n", seg);
++  fflush(f);
++  fclose(f);
++}
++#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
++#else
++#define SAM3DS_BOOTMARK(seg) ((void)0)
++#endif
++#endif
+diff --git a/Sources/Engine/Base/SDL/SDLEvents.cpp b/Sources/Engine/Base/SDL/SDLEvents.cpp
+index bd1e21a..2101a92 100755
+--- a/Sources/Engine/Base/SDL/SDLEvents.cpp
++++ b/Sources/Engine/Base/SDL/SDLEvents.cpp
+@@ -87,7 +87,7 @@ BOOL PeekMessage(MSG *msg, void *hwnd, UINT wMsgFilterMin,
+                 }
+                 break;
+ 
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+             // Allow joystick controls for menus.
+             case SDL_JOYBUTTONDOWN:
+             case SDL_JOYBUTTONUP:
+diff --git a/Sources/Engine/Base/Stream.h b/Sources/Engine/Base/Stream.h
+index cb37dda..356c821 100644
+--- a/Sources/Engine/Base/Stream.h
++++ b/Sources/Engine/Base/Stream.h
+@@ -161,6 +161,15 @@ public:
+   inline CTStream &operator>>(UWORD &uw)  { Read_t(&uw, sizeof(uw)); BYTESWAP(uw); return *this; } // throw char *
+   inline CTStream &operator>>(SWORD &sw)  { Read_t(&sw, sizeof(sw)); BYTESWAP(sw); return *this; } // throw char *
+   //inline CTStream &operator>>(BOOL   &b)  { Read_t( &b, sizeof( b)); BYTESWAP( b); return *this; } // throw char *
++#ifdef PLATFORM_3DS
++  // SAM3DS: no int/unsigned int overloads exist upstream because int is
++  // SLONG on the supported platforms. Under devkitARM/newlib SLONG is
++  // long, so streaming a plain int is ambiguous. These forward through
++  // SLONG/ULONG (same 4-byte width and byte order) so the on-disk format
++  // is unchanged.
++  inline CTStream &operator>>(int &i)  { SLONG sl; Read_t(&sl, sizeof(sl)); BYTESWAP(sl); i = (int)sl; return *this; } // throw char *
++  inline CTStream &operator>>(unsigned int &ui)  { ULONG ul; Read_t(&ul, sizeof(ul)); BYTESWAP(ul); ui = (unsigned int)ul; return *this; } // throw char *
++#endif
+   inline CTStream &operator>>(__int64 i)  { Read_t( &i, sizeof( i)); BYTESWAP( i); return *this; } // throw char *
+   inline CTStream &operator>>(__uint64 i) { Read_t( &i, sizeof( i)); BYTESWAP( i); return *this; } // throw char *
+   /* Write an object into stream. */
+@@ -173,6 +182,11 @@ public:
+   inline CTStream &operator<<(UWORD uw)  { BYTESWAP(uw); Write_t(&uw, sizeof(uw)); return *this; } // throw char *
+   inline CTStream &operator<<(SWORD sw)  { BYTESWAP(sw); Write_t(&sw, sizeof(sw)); return *this; } // throw char *
+   //inline CTStream &operator<<(BOOL   b)  { BYTESWAP( b); Write_t( &b, sizeof( b)); return *this; } // throw char *
++#ifdef PLATFORM_3DS
++  // SAM3DS: see the operator>> note above.
++  inline CTStream &operator<<(int i)  { SLONG sl = (SLONG)i; BYTESWAP(sl); Write_t(&sl, sizeof(sl)); return *this; } // throw char *
++  inline CTStream &operator<<(unsigned int ui)  { ULONG ul = (ULONG)ui; BYTESWAP(ul); Write_t(&ul, sizeof(ul)); return *this; } // throw char *
++#endif
+   inline CTStream &operator<<(__int64 i) { BYTESWAP( i); Write_t( &i, sizeof( i)); return *this; } // throw char *
+   inline CTStream &operator<<(__uint64 i) { BYTESWAP( i); Write_t( &i, sizeof( i)); return *this; } // throw char *
+ 
+diff --git a/Sources/Engine/Base/ThreadLocalStorage.h b/Sources/Engine/Base/ThreadLocalStorage.h
+index 3da4da6..6693f71 100644
+--- a/Sources/Engine/Base/ThreadLocalStorage.h
++++ b/Sources/Engine/Base/ThreadLocalStorage.h
+@@ -9,6 +9,15 @@
+ #ifdef SINGLE_THREADED
+ #define THREADLOCAL(type, name, defval) type name = defval
+ #define EXTERNTHREADLOCAL(type, name) extern type name
++#elif (defined PLATFORM_3DS)
++// SAM3DS: devkitARM/newlib has no GNU TLS runtime for 3DS — __thread
++// variables emit calls to __tls_get_addr, which is undefined at link
++// (and the 3DS crt0 sets up no TLS block). Fall back to plain globals
++// for the four THREADLOCAL variables (Stream/Timer/MessageDispatcher).
++// KNOWN COMPROMISE: they are process-wide, not per-thread; revisit with
++// SDL TLS if/when engine worker threads start depending on them.
++#define THREADLOCAL(type, name, defval) type name = defval
++#define EXTERNTHREADLOCAL(type, name) extern type name
+ #elif (defined _MSC_VER)
+ #define THREADLOCAL(type, name, defval) type __declspec(thread) name = defval
+ #define EXTERNTHREADLOCAL(type, name) extern type __declspec(thread) name
+diff --git a/Sources/Engine/Base/Unix/UnixFileSystem.cpp b/Sources/Engine/Base/Unix/UnixFileSystem.cpp
+index d3dce8d..63d3cdb 100644
+--- a/Sources/Engine/Base/Unix/UnixFileSystem.cpp
++++ b/Sources/Engine/Base/Unix/UnixFileSystem.cpp
+@@ -86,6 +86,12 @@ CUnixFileSystem::CUnixFileSystem(const char *argv0, const char *gamename)
+     userDir = SDL_strdup("ux0:/data/ssam_tse/");
+     exePath = SDL_strdup("ux0:/data/ssam_tse/Bin/ssam");
+     #endif
++#elif defined(PLATFORM_3DS)
++    // SDL_GetBasePath() returns "romfs:/" on n3ds, which is NOT the game
++    // root. Feed the engine the SD-card layout instead (Build 0 layout):
++    // data root sdmc:/sam3ds/data/, user dir sdmc:/sam3ds/.
++    userDir = SDL_strdup("sdmc:/sam3ds/");
++    exePath = SDL_strdup("sdmc:/sam3ds/data/Bin/ssam");
+ #else
+     exePath = SDL_GetBasePath();
+     userDir = SDL_GetPrefPath("Serious Engine", gamename);
+diff --git a/Sources/Engine/Engine.cpp b/Sources/Engine/Engine.cpp
+index efce8fd..931069f 100755
+--- a/Sources/Engine/Engine.cpp
++++ b/Sources/Engine/Engine.cpp
+@@ -21,6 +21,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include <Engine/Base/Protection.h>
+ #include <Engine/Base/Console.h>
+ #include <Engine/Base/Console_internal.h>
++#include <Engine/Base/SDL/BootMark3DS.h>  // SAM3DS patch 07 (no-op off 3DS)
+ #include <Engine/Base/Statistics_Internal.h>
+ #include <Engine/Base/Shell.h>
+ #include <Engine/Base/CRC.h>
+@@ -529,6 +530,7 @@ static void PlatformSpecificInit(void)
+ // startup engine 
+ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+ {
++  SAM3DS_BOOTMARK("M7-engine");
+   SanityCheckTypes();
+ 
+   PlatformSpecificInit();
+@@ -537,6 +539,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+   if (strGameID != "")
+     gamename = (const char *) strGameID;
+   _pFileSystem = CFileSystem::GetInstance(argv0, gamename);  // rcg10082001
++  SAM3DS_BOOTMARK("M8-fs");
+ 
+   #pragma message(">> Remove this from SE_InitEngine : _bWorldEditorApp")
+   if(strGameID=="SeriousEditor") {
+@@ -566,6 +569,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+     _strLogFile.ReplaceSubstr(CTString("-bin"), CTString(""));
+   }
+   _pConsole->Initialize(_fnmUserDir+_strLogFile+".log", 90, 512);
++  SAM3DS_BOOTMARK("M9-console");
+ 
+   _pAnimStock        = new CStock_CAnimData;
+   _pTextureStock     = new CStock_CTextureData;
+@@ -583,6 +587,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+   _pShell->Initialize();
+ 
+   _pTimer = new CTimer;
++  SAM3DS_BOOTMARK("M10-timer");
+   _pGfx   = new CGfxLibrary;
+   _pSound = new CSoundLibrary;
+   _pInput = new CInput;
+@@ -674,6 +679,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+   // init MODs and stuff ...
+   extern void InitStreams(void);
+   InitStreams();
++  SAM3DS_BOOTMARK("M11-streams");
+   // keep mod name in sys cvar
+   sys_strModName = _strModName;
+   sys_strModExt  = _strModExt;
+@@ -707,6 +713,7 @@ ENGINE_API void SE_InitEngine(const char *argv0, CTString strGameID)
+ 
+   _pInput->Initialize();
+ 
++  SAM3DS_BOOTMARK("M12-gfxinit");
+   _pGfx->Init();
+   _pSound->Init();
+ 
+diff --git a/Sources/Engine/Graphics/Adapter.cpp b/Sources/Engine/Graphics/Adapter.cpp
+index 956689f..95bf89d 100644
+--- a/Sources/Engine/Graphics/Adapter.cpp
++++ b/Sources/Engine/Graphics/Adapter.cpp
+@@ -281,6 +281,27 @@ void CGfxLibrary::InitAPIs(void)
+       pda->da_ctDisplayModes++;
+     }
+   }
++
++#ifdef PLATFORM_3DS
++  // SAM3DS: fill the CTR adapter (the top screen is the only display:
++  // one adapter, one mode)
++  gl_gaAPI[GAT_CTR].ga_ctAdapters = 1;
++  gl_gaAPI[GAT_CTR].ga_iCurrentAdapter = 0;
++  pda = &gl_gaAPI[GAT_CTR].ga_adaAdapter[0];
++  pda->da_ulFlags = 0;
++  pda->da_strVendor   = TRANS( "Nintendo");
++  pda->da_strRenderer = TRANS( "PICA200 (citro3d)");
++  pda->da_strVersion  = "GAT_CTR 1";
++  pda->da_ctDisplayModes = 0;
++  pda->da_iCurrentDisplayMode = -1;
++  {
++    CDisplayMode &dm = pda->da_admDisplayModes[pda->da_ctDisplayModes];
++    dm.dm_pixSizeI = 400;
++    dm.dm_pixSizeJ = 240;
++    dm.dm_ddDepth  = DD_32BIT;
++    pda->da_ctDisplayModes++;
++  }
++#endif // PLATFORM_3DS
+ }
+ 
+ #endif
+diff --git a/Sources/Engine/Graphics/DrawPort.cpp b/Sources/Engine/Graphics/DrawPort.cpp
+index db79af1..179b8fe 100755
+--- a/Sources/Engine/Graphics/DrawPort.cpp
++++ b/Sources/Engine/Graphics/DrawPort.cpp
+@@ -16,6 +16,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include <Engine/StdH.h>
+ 
+ #include <Engine/Graphics/DrawPort.h>
++#ifdef PLATFORM_3DS
++#include <Engine/Graphics/Gfx_CTR.h>   // SAM3DS: CTR_Clear* hardware clears
++#endif
+ 
+ #include <Engine/Base/Memory.h>
+ #include <Engine/Base/CRC.h>
+@@ -468,7 +471,27 @@ void CDrawPort::DrawPoint( PIX pixI, PIX pixJ, COLOR col, PIX pixRadius/*=1*/) c
+       pglVertex2f(fI,fJ);
+     pglEnd();
+     OGL_CHECKERROR;
+-  } // Direct3D
++  }
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d has no point primitive -- a point is a small quad
++  // through the common arrays (PICA draws triangles only)
++  else if( eAPI==GAT_CTR) {
++    const FLOAT fI = pixI+0.5f;
++    const FLOAT fJ = pixJ+0.5f;
++    const FLOAT fH = fR*0.5f;
++    gfxResetArrays();
++    GFXVertex   *pvtx = _avtxCommon.Push(4);
++    /* GFXTexCoord *ptex = */ _atexCommon.Push(4);
++    GFXColor    *pcol = _acolCommon.Push(4);
++    const GFXColor glcol(col);
++    pvtx[0].x = fI-fH;  pvtx[0].y = fJ-fH;  pvtx[0].z = 0;  pcol[0] = glcol;
++    pvtx[1].x = fI-fH;  pvtx[1].y = fJ+fH;  pvtx[1].z = 0;  pcol[1] = glcol;
++    pvtx[2].x = fI+fH;  pvtx[2].y = fJ+fH;  pvtx[2].z = 0;  pcol[2] = glcol;
++    pvtx[3].x = fI+fH;  pvtx[3].y = fJ-fH;  pvtx[3].z = 0;  pcol[3] = glcol;
++    gfxFlushQuads();
++  }
++#endif // PLATFORM_3DS
++  // Direct3D
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D) {
+     HRESULT hr;
+@@ -575,7 +598,31 @@ void CDrawPort::DrawLine( PIX pixI0, PIX pixJ0, PIX pixI1, PIX pixJ1, COLOR col,
+       pglTexCoord2f(fD,0); pglVertex2f(fI1,fJ1);
+     pglEnd();
+     OGL_CHECKERROR;
+-  } // Direct3D
++  }
++#ifdef PLATFORM_3DS
++  // SAM3DS: no line primitive on PICA -- the line becomes a 1px-wide
++  // quad through the common arrays, carrying the pattern texcoords
++  else if( eAPI==GAT_CTR) {
++    const FLOAT fI0 = pixI0+0.5f;  const FLOAT fJ0 = pixJ0+0.5f;
++    const FLOAT fI1 = pixI1+0.5f;  const FLOAT fJ1 = pixJ1+0.5f;
++    const FLOAT fDX = fI1-fI0, fDY = fJ1-fJ0;
++    const FLOAT fLen = sqrt(fDX*fDX + fDY*fDY);
++    if( fLen>0.001f) {
++      const FLOAT fNX = -fDY/fLen*0.5f, fNY = fDX/fLen*0.5f;
++      gfxResetArrays();
++      GFXVertex   *pvtx = _avtxCommon.Push(4);
++      GFXTexCoord *ptex = _atexCommon.Push(4);
++      GFXColor    *pcol = _acolCommon.Push(4);
++      const GFXColor glcol(col);
++      pvtx[0].x = fI0+fNX;  pvtx[0].y = fJ0+fNY;  pvtx[0].z = 0;  pcol[0] = glcol;  ptex[0].uv.u = 0;   ptex[0].uv.v = 0;
++      pvtx[1].x = fI0-fNX;  pvtx[1].y = fJ0-fNY;  pvtx[1].z = 0;  pcol[1] = glcol;  ptex[1].uv.u = 0;   ptex[1].uv.v = 0;
++      pvtx[2].x = fI1-fNX;  pvtx[2].y = fJ1-fNY;  pvtx[2].z = 0;  pcol[2] = glcol;  ptex[2].uv.u = fD;  ptex[2].uv.v = 0;
++      pvtx[3].x = fI1+fNX;  pvtx[3].y = fJ1+fNY;  pvtx[3].z = 0;  pcol[3] = glcol;  ptex[3].uv.u = fD;  ptex[3].uv.v = 0;
++      gfxFlushQuads();
++    }
++  }
++#endif // PLATFORM_3DS
++  // Direct3D
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D) {
+     HRESULT hr;
+@@ -689,6 +736,39 @@ void CDrawPort::DrawBorder( PIX pixI, PIX pixJ, PIX pixWidth, PIX pixHeight, COL
+     pglEnd();
+     OGL_CHECKERROR;
+   }
++#ifdef PLATFORM_3DS
++  // SAM3DS: four 1px-wide quads through the common arrays (no line
++  // primitive on PICA), same edges and pattern texcoords as OpenGL
++  else if( eAPI==GAT_CTR) {
++    const FLOAT afEdges[4][4] = {
++      { fI0,   fJ0,   fI1,   fJ0   },   // up
++      { fI1,   fJ0,   fI1,   fJ1   },   // right
++      { fI0,   fJ1,   fI1+1, fJ1   },   // down
++      { fI0,   fJ0+1, fI0,   fJ1   },   // left
++    };
++    gfxResetArrays();
++    GFXVertex   *pvtx = _avtxCommon.Push(16);
++    GFXTexCoord *ptex = _atexCommon.Push(16);
++    GFXColor    *pcol = _acolCommon.Push(16);
++    const GFXColor glcol(col);
++    for( INDEX iEdge=0; iEdge<4; iEdge++) {
++      const FLOAT fX0 = afEdges[iEdge][0], fY0 = afEdges[iEdge][1];
++      const FLOAT fX1 = afEdges[iEdge][2], fY1 = afEdges[iEdge][3];
++      const FLOAT fDX = fX1-fX0, fDY = fY1-fY0;
++      const FLOAT fLen = sqrt(fDX*fDX + fDY*fDY);
++      const FLOAT fNX = (fLen>0.001f) ? -fDY/fLen*0.5f : 0.5f;
++      const FLOAT fNY = (fLen>0.001f) ?  fDX/fLen*0.5f : 0.5f;
++      GFXVertex *pv = &pvtx[iEdge*4];
++      GFXTexCoord *pt = &ptex[iEdge*4];
++      GFXColor *pc = &pcol[iEdge*4];
++      pv[0].x = fX0+fNX;  pv[0].y = fY0+fNY;  pv[0].z = 0;  pc[0] = glcol;  pt[0].uv.u = 0;   pt[0].uv.v = 0;
++      pv[1].x = fX0-fNX;  pv[1].y = fY0-fNY;  pv[1].z = 0;  pc[1] = glcol;  pt[1].uv.u = 0;   pt[1].uv.v = 0;
++      pv[2].x = fX1-fNX;  pv[2].y = fY1-fNY;  pv[2].z = 0;  pc[2] = glcol;  pt[2].uv.u = fD;  pt[2].uv.v = 0;
++      pv[3].x = fX1+fNX;  pv[3].y = fY1+fNY;  pv[3].z = 0;  pc[3] = glcol;  pt[3].uv.u = fD;  pt[3].uv.v = 0;
++    }
++    gfxFlushQuads();
++  }
++#endif // PLATFORM_3DS
+   // Direct3D
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D) {
+@@ -743,6 +823,19 @@ void CDrawPort::Fill( PIX pixI, PIX pixJ, PIX pixWidth, PIX pixHeight, COLOR col
+     pglClear( GL_COLOR_BUFFER_BIT);
+     ResetScissor(this);
+   }
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d -- hardware clear when the rect is the whole
++  // drawport (which is the whole target for the window canvas);
++  // anything smaller goes through the four-corner polygon path
++  else if( eAPI==GAT_CTR)
++  {
++    if( pixI==0 && pixJ==0 && pixWidth==dp_Width && pixHeight==dp_Height) {
++      CTR_ClearColor( col);
++    } else {
++      Fill( pixI, pixJ, pixWidth, pixHeight, col, col, col, col);
++    }
++  }
++#endif // PLATFORM_3DS
+   // Direct3D
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D)
+@@ -795,8 +888,9 @@ void CDrawPort::Fill( PIX pixI, PIX pixJ, PIX pixWidth, PIX pixHeight,
+   const FLOAT fJ0 = pixJ;  const FLOAT fJ1 = pixJ +pixHeight;
+ 
+   // render rectangle
+-  if( eAPI==GAT_OGL) {
+-    // thru OpenGL
++  if( eAPI==GAT_OGL || eAPI==GAT_CTR) {
++    // thru the wrapper arrays (OpenGL, and SAM3DS citro3d whose backend
++    // consumes the same arrays)
+     gfxResetArrays();
+     GFXVertex   *pvtx = _avtxCommon.Push(4);
+     /* GFXTexCoord *ptex = */ _atexCommon.Push(4);
+@@ -854,6 +948,13 @@ void CDrawPort::Fill( COLOR col) const
+     pglClearColor( ubR/255.0f, ubG/255.0f, ubB/255.0f, 1.0f);
+     pglClear( GL_COLOR_BUFFER_BIT);
+   }
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d hardware clear
++  else if( eAPI==GAT_CTR)
++  {
++    CTR_ClearColor( col);
++  }
++#endif // PLATFORM_3DS
+ 
+ #ifdef PLATFORM_WIN32 // Direct3D
+   else if( eAPI==GAT_D3D)
+@@ -892,6 +993,29 @@ void CDrawPort::FillZBuffer( PIX pixI, PIX pixJ, PIX pixWidth, PIX pixHeight, FL
+     ResetScissor(this);
+     OGL_CHECKERROR;
+   }
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d -- full-rect is a plain hardware clear; partial
++  // rects go through a scissored clear (citro3d's framebuffer clear is
++  // expected to honour the scissor; if it does not, this degrades to a
++  // full clear -- see phase2/renderer-design.md). The drawport scissor
++  // set by LockDrawPort is restored afterwards.
++  else if( eAPI==GAT_CTR)
++  {
++    if( pixI==0 && pixJ==0 && pixWidth==dp_Width && pixHeight==dp_Height) {
++      CTR_ClearDepth( zval);
++    } else {
++      const PIX pixRX = pixI + dp_MinI;
++      const PIX pixRY = pixJ + dp_MinJ;
++      const PIX pixRH = dp_Raster->ra_Height;
++      const PIX pixMinSI = pixRX, pixMaxSI = pixRX+pixWidth-1;
++      const PIX pixMinSJ = pixRH-1-(pixRY+pixHeight-1), pixMaxSJ = pixRH-1-pixRY;
++      C3D_SetScissor( GPU_SCISSOR_NORMAL, (u32)pixMinSJ, (u32)pixMinSI, (u32)(pixMaxSJ+1), (u32)(pixMaxSI+1));
++      CTR_ClearDepth( zval);
++      const PIX pixSMinSJ = pixRH-1-dp_ScissorMaxJ, pixSMaxSJ = pixRH-1-dp_ScissorMinJ;
++      C3D_SetScissor( GPU_SCISSOR_NORMAL, (u32)pixSMinSJ, (u32)dp_ScissorMinI, (u32)(pixSMaxSJ+1), (u32)(dp_ScissorMaxI+1));
++    }
++  }
++#endif // PLATFORM_3DS
+   // Direct3D
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D)
+@@ -920,6 +1044,13 @@ void CDrawPort::FillZBuffer( FLOAT zval) const
+     pglClearStencil(0);
+     pglClear( GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+   }
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d hardware clear
++  else if( eAPI==GAT_CTR)
++  {
++    CTR_ClearDepth( zval);
++  }
++#endif // PLATFORM_3DS
+   // Direct3D
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D)
+diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
+index 56c5baa..1456555 100755
+--- a/Sources/Engine/Graphics/GfxLibrary.cpp
++++ b/Sources/Engine/Graphics/GfxLibrary.cpp
+@@ -16,6 +16,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include "Engine/StdH.h"
+ 
+ #include <Engine/Graphics/GfxLibrary.h>
++#ifdef PLATFORM_3DS
++#include <Engine/Graphics/Gfx_CTR.h>   // SAM3DS: GAT_CTR frame/clear glue
++#endif
+ 
+ #include <Engine/Base/Translation.h>
+ #include <Engine/Base/ErrorReporting.h>
+@@ -1337,7 +1340,14 @@ BOOL CGfxLibrary::SetDisplayMode( enum GfxAPIType eAPI, INDEX iAdapter, PIX pixS
+   if( !bRet) return FALSE; // didn't make it?
+ 
+   // update some info
+-  gl_iCurrentAdapter = gl_gaAPI[gl_eCurrentAPI].ga_iCurrentAdapter = iAdapter;
++  gl_iCurrentAdapter = iAdapter;
++#ifdef PLATFORM_3DS
++  // GAT_NONE is -1: gl_gaAPI[-1] would be an out-of-bounds write.
++  if( gl_eCurrentAPI!=GAT_NONE)
++#endif
++  {
++    gl_gaAPI[gl_eCurrentAPI].ga_iCurrentAdapter = iAdapter;
++  }
+   gl_dmCurrentDisplayMode.dm_pixSizeI = pixSizeI;
+   gl_dmCurrentDisplayMode.dm_pixSizeJ = pixSizeJ;
+   gl_dmCurrentDisplayMode.dm_ddDepth  = eColorDepth;
+@@ -1448,6 +1458,19 @@ BOOL CGfxLibrary::StartDisplayMode( enum GfxAPIType eAPI, INDEX iAdapter, PIX pi
+   }
+ #endif // SE1_D3D
+ 
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d driver -- like OpenGL, the real init is deferred to
++  // the first SetCurrentViewport (GLF_INITONNEXTWINDOW, set below for
++  // every API); here we only record the API so the wrapper pointers and
++  // texture formats switch over.
++  else if( eAPI==GAT_CTR)
++  {
++    gl_eCurrentAPI = GAT_CTR;
++    gl_iSwapInterval = 1234; // need to reset
++    bSuccess = TRUE;
++  }
++#endif // PLATFORM_3DS
++
+   // no driver
+   else
+   {
+@@ -1488,6 +1511,13 @@ void CGfxLibrary::StopDisplayMode(void)
+     CDS_ResetMode();
+   }
+ 
++#ifdef PLATFORM_3DS
++  else if( gl_eCurrentAPI==GAT_CTR)
++  { // SAM3DS: citro3d
++    EndDriver_CTR();
++  }
++#endif // PLATFORM_3DS
++
+ #ifdef SE1_D3D
+   else if( gl_eCurrentAPI==GAT_D3D)
+   { // Direct3D
+@@ -1526,7 +1556,16 @@ BOOL CGfxLibrary::SetCurrentViewport(CViewPort *pvp)
+ #ifdef SE1_D3D
+   if( gl_eCurrentAPI==GAT_D3D)  return SetCurrentViewport_D3D(pvp);
+ #endif // SE1_D3D
++#ifdef PLATFORM_3DS
++  if( gl_eCurrentAPI==GAT_CTR)  return SetCurrentViewport_CTR(pvp);
++#endif // PLATFORM_3DS
++#ifdef PLATFORM_3DS
++  // SwapBuffers() refuses to run unless pvp==gl_pvpActive, which only the
++  // OGL/D3D branches ever set. Claim the viewport for the null backend.
++  if( gl_eCurrentAPI==GAT_NONE) { gl_pvpActive = pvp; return TRUE; }
++#else
+   if( gl_eCurrentAPI==GAT_NONE) return TRUE;
++#endif
+   ASSERTALWAYS( "SetCurrenViewport: Wrong API!");
+   return FALSE;
+ }
+@@ -1565,6 +1604,19 @@ BOOL CGfxLibrary::LockDrawPort( CDrawPort *pdpToLock)
+     pglScissor(  pixMinSI, pixMinSJ, pixMaxSI-pixMinSI+1, pixMaxSJ-pixMinSJ+1);
+     OGL_CHECKERROR;
+   }
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d -- same rect, axes swapped by the framebuffer tilt
++  // (the JK gl-layer's convention: viewport (y,x,h,w), scissor likewise)
++  else if( gl_eCurrentAPI==GAT_CTR)
++  {
++    const PIX pixMinSI = pdpToLock->dp_ScissorMinI;
++    const PIX pixMaxSI = pdpToLock->dp_ScissorMaxI;
++    const PIX pixMinSJ = pdpToLock->dp_Raster->ra_Height -1 - pdpToLock->dp_ScissorMaxJ;
++    const PIX pixMaxSJ = pdpToLock->dp_Raster->ra_Height -1 - pdpToLock->dp_ScissorMinJ;
++    C3D_SetViewport( (u32)pixMinSJ, (u32)pixMinSI, (u32)(pixMaxSJ-pixMinSJ+1), (u32)(pixMaxSI-pixMinSI+1));
++    C3D_SetScissor( GPU_SCISSOR_NORMAL, (u32)pixMinSJ, (u32)pixMinSI, (u32)(pixMaxSJ+1), (u32)(pixMaxSI+1));
++  }
++#endif // PLATFORM_3DS
+   // Direct3D ...
+ #ifdef SE1_D3D
+   else if( gl_eCurrentAPI==GAT_D3D)
+@@ -1873,6 +1925,15 @@ void CGfxLibrary::SwapBuffers(CViewPort *pvp)
+     if( !(gl_ulFlags&GLF_EXT_COMPILEDVERTEXARRAY)) ogl_bUseCompiledVertexArrays = 0;
+   }
+ 
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d -- ending the frame submits it and performs the
++  // display transfer configured in InitDriver_CTR
++  else if( gl_eCurrentAPI==GAT_CTR)
++  {
++    CTR_EndFrame();
++  }
++#endif // PLATFORM_3DS
++
+   // Direct3D
+ #ifdef SE1_D3D
+   else if( gl_eCurrentAPI==GAT_D3D)
+diff --git a/Sources/Engine/Graphics/GfxLibrary.h b/Sources/Engine/Graphics/GfxLibrary.h
+index 68dd196..02f9336 100755
+--- a/Sources/Engine/Graphics/GfxLibrary.h
++++ b/Sources/Engine/Graphics/GfxLibrary.h
+@@ -67,6 +67,7 @@ enum GfxAPIType
+ #ifdef SE1_D3D
+   GAT_D3D  =  1,     // Direct3D
+ #endif // SE1_D3D
++  GAT_CTR  =  2,     // SAM3DS: citro3d (Nintendo 3DS, PLATFORM_3DS only)
+   GAT_CURRENT = 9,   // current API
+ };
+ 
+@@ -74,9 +75,9 @@ enum GfxAPIType
+ __forceinline bool GfxValidApi(GfxAPIType eAPI)
+ {
+ #ifdef SE1_D3D
+-  return(eAPI==GAT_OGL || eAPI==GAT_D3D || eAPI==GAT_NONE);
++  return(eAPI==GAT_OGL || eAPI==GAT_D3D || eAPI==GAT_NONE || eAPI==GAT_CTR);
+ #else
+-  return(eAPI==GAT_OGL || eAPI==GAT_NONE);
++  return(eAPI==GAT_OGL || eAPI==GAT_NONE || eAPI==GAT_CTR);
+ #endif
+ }
+ 
+@@ -128,7 +129,7 @@ enum VtxType
+ class ENGINE_API CGfxLibrary
+ {
+ public:
+-  CGfxAPI gl_gaAPI[2];
++  CGfxAPI gl_gaAPI[3];   // SAM3DS: slot 2 = GAT_CTR
+   CViewPort *gl_pvpActive;   // active viewport
+   CDynamicLoader *gl_hiDriver;     // DLL handle
+ 
+@@ -209,6 +210,12 @@ private:
+   BOOL SetupPixelFormat_OGL( HDC hdc, BOOL bReport=FALSE);
+   void InitContext_OGL(void);
+   BOOL SetCurrentViewport_OGL( CViewPort *pvp);
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d (GAT_CTR) driver entry points (Gfx_CTR.cpp)
++  BOOL InitDriver_CTR(void);
++  void EndDriver_CTR(void);
++  BOOL SetCurrentViewport_CTR( CViewPort *pvp);
++#endif // PLATFORM_3DS
+   void UploadPattern_OGL( ULONG ulPatternEven); 
+   void SwapBuffers_OGL( CViewPort *pvpToSwap);
+ 
+@@ -278,6 +285,7 @@ public:
+ #ifdef SE1_D3D
+     if( eAPI==GAT_D3D) return (gl_gaAPI[1].ga_ctAdapters>0);
+ #endif // SE1_D3D
++    if( eAPI==GAT_CTR) return (gl_gaAPI[2].ga_ctAdapters>0);
+     return FALSE;
+   };
+ 
+diff --git a/Sources/Engine/Graphics/Gfx_CTR.cpp b/Sources/Engine/Graphics/Gfx_CTR.cpp
+new file mode 100644
+index 0000000..5f8aeff
+--- /dev/null
++++ b/Sources/Engine/Graphics/Gfx_CTR.cpp
+@@ -0,0 +1,267 @@
++/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
++/*
++ * Gfx_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
++ *
++ * Driver glue for the citro3d GFX backend (GAT_CTR): citro3d init/fini,
++ * the top-screen render target, frame begin/end, hardware clears, and
++ * the CGfxLibrary driver entry points (InitDriver_CTR / EndDriver_CTR /
++ * SetCurrentViewport_CTR), mirroring the roles of Gfx_OpenGL.cpp +
++ * SDL/SDLOpenGL.cpp for the OGL backend. The wrapper function pointers
++ * themselves live in Gfx_wrapper_CTR.cpp.
++ *
++ * Init is DEFERRED to the first SetCurrentViewport via the engine's own
++ * GLF_INITONNEXTWINDOW mechanism, exactly like OpenGL: StartDisplayMode
++ * only records GAT_CTR; the first viewport lock brings citro3d up. If
++ * citro3d init fails there, the viewport lock fails cleanly and the
++ * game's recovery path can still fall back to GAT_NONE (invisible but
++ * alive -- the Build 2 behaviour) instead of dying.
++ */
++#include <Engine/Engine.h>
++
++#ifdef PLATFORM_3DS
++
++#include <Engine/Graphics/Gfx_CTR.h>
++#include <Engine/Graphics/sam_vshader_data.h>
++
++// wrapper-state globals owned by Gfx_wrapper.cpp (mirrors the externs
++// used by Gfx_OpenGL.cpp's InitContext_OGL)
++extern BOOL  GFX_bDithering, GFX_bBlending, GFX_bDepthTest;
++extern BOOL  GFX_bAlphaTest, GFX_bClipPlane, GFX_bFrontFace, GFX_bDepthWrite;
++extern BOOL  GFX_bColorArray, GFX_bTruform, GFX_bClipping, GFX_bViewMatrix;
++extern INDEX GFX_eCullFace, GFX_eDepthFunc, GFX_eBlendSrc, GFX_eBlendDst;
++extern FLOAT GFX_fMinDepthRange, GFX_fMaxDepthRange;
++extern BOOL  GFX_abTexture[GFX_MAXTEXUNITS];
++extern INDEX GFX_iTexModulation[GFX_MAXTEXUNITS];
++extern INDEX GFX_iActiveTexUnit;
++extern FLOAT GFX_fLastL, GFX_fLastR, GFX_fLastT, GFX_fLastB, GFX_fLastN, GFX_fLastF;
++
++/* ---- shared backend state ------------------------------------------- */
++C3D_RenderTarget *CTR_pTarget    = NULL;
++shaderProgram_s   CTR_ShaderProg;
++DVLB_s           *CTR_pDvlb      = NULL;
++int               CTR_iLocMVP    = -1;
++int               CTR_iLocTexMtx = -1;
++BOOL              CTR_bC3DInit   = FALSE;
++BOOL              CTR_bInFrame   = FALSE;
++BOOL              CTR_bOwnsGfx   = FALSE;
++
++// transfer flags: match the gfxInitDefault() framebuffer (RGBA8).
++#define CTR_DISPLAY_TRANSFER_FLAGS \
++  (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
++   GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8) | \
++   GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
++
++/* ---- frame management ------------------------------------------------ */
++void CTR_BeginFrame(void)
++{
++  if( !CTR_bC3DInit || CTR_bInFrame) return;
++  C3D_FrameBegin( C3D_FRAME_SYNCDRAW);
++  C3D_FrameDrawOn( CTR_pTarget);
++  CTR_bInFrame = TRUE;
++  // the previous frame's staged vertex data is submitted by now
++  CTR_ResetStaging();
++  // The engine expects a fresh buffer each frame (it repaints what it
++  // needs); clear to black + far depth. HW depth is inverted vs GL:
++  // far == 0 (see renderer-design.md).
++  C3D_RenderTargetClear( CTR_pTarget, C3D_CLEAR_ALL, 0x000000FFUL, 0);
++}
++
++void CTR_EndFrame(void)
++{
++  if( !CTR_bInFrame) return;
++  C3D_FrameEnd( 0);
++  CTR_bInFrame = FALSE;
++}
++
++/* ---- hardware clears (CDrawPort CTR arms) ---------------------------- */
++void CTR_ClearColor( COLOR col)
++{
++  if( CTR_pTarget==NULL) return;
++  // a clear can arrive just after SwapBuffers (its tail Fill) -- that
++  // paints the NEXT frame's buffer in GL terms, so open the frame first
++  if( !CTR_bInFrame) CTR_BeginFrame();
++  if( !CTR_bInFrame) return;
++  UBYTE ubR, ubG, ubB;
++  ColorToRGB( col, ubR, ubG, ubB);
++  const UBYTE ubA = (UBYTE)((col&CT_AMASK)>>CT_ASHIFT);
++  // citro3d clear colour word is R<<24 | G<<16 | B<<8 | A.
++  const ULONG ulClear = (ULONG(ubR)<<24) | (ULONG(ubG)<<16) | (ULONG(ubB)<<8) | ULONG(ubA);
++  C3D_RenderTargetClear( CTR_pTarget, C3D_CLEAR_COLOR, ulClear, 0);
++}
++
++void CTR_ClearDepth( FLOAT fDepth)
++{
++  if( CTR_pTarget==NULL) return;
++  if( !CTR_bInFrame) CTR_BeginFrame();
++  if( !CTR_bInFrame) return;
++  // GL depth 1.0 (far) -> HW 0; GL 0.0 (near) -> HW 0xFFFFFF.
++  const ULONG ulDepth = (ULONG)((1.0f - Clamp( fDepth, 0.0f, 1.0f)) * 16777215.0f);
++  C3D_RenderTargetClear( CTR_pTarget, C3D_CLEAR_DEPTH, 0, ulDepth);
++}
++
++/* ---- driver entry points --------------------------------------------- */
++BOOL CGfxLibrary::InitDriver_CTR(void)
++{
++  if( CTR_bC3DInit) return TRUE;
++
++  // SDL's n3ds video backend already ran gfxInitDefault(); if citro3d
++  // cannot init on top of that, take ownership of GFX ourselves.
++  if( !C3D_Init( C3D_DEFAULT_CMDBUF_SIZE)) {
++    gfxInitDefault();
++    CTR_bOwnsGfx = TRUE;
++    if( !C3D_Init( C3D_DEFAULT_CMDBUF_SIZE)) {
++      CPrintF( TRANS("SAM3DS CTR: C3D_Init failed!\n"));
++      return FALSE;
++    }
++  }
++
++  // top-screen target: citro3d takes (height, width) -- the framebuffer
++  // is physically 240x400 and the display transfer rotates it out.
++  CTR_pTarget = C3D_RenderTargetCreate( 240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
++  if( CTR_pTarget==NULL) {
++    CPrintF( TRANS("SAM3DS CTR: C3D_RenderTargetCreate failed!\n"));
++    C3D_Fini();
++    return FALSE;
++  }
++  C3D_RenderTargetSetOutput( CTR_pTarget, GFX_TOP, GFX_LEFT, CTR_DISPLAY_TRANSFER_FLAGS);
++
++  // the one vertex shader
++  CTR_pDvlb = DVLB_ParseFile( (u32*)sam_vshader_shbin, sam_vshader_shbin_size);
++  if( CTR_pDvlb==NULL) {
++    CPrintF( TRANS("SAM3DS CTR: DVLB_ParseFile failed!\n"));
++    C3D_RenderTargetDelete( CTR_pTarget); CTR_pTarget = NULL;
++    C3D_Fini();
++    return FALSE;
++  }
++  shaderProgramInit( &CTR_ShaderProg);
++  shaderProgramSetVsh( &CTR_ShaderProg, &CTR_pDvlb->DVLE[0]);
++  C3D_BindProgram( &CTR_ShaderProg);
++  CTR_iLocMVP    = shaderInstanceGetUniformLocation( CTR_ShaderProg.vertexShader, "mvp");
++  CTR_iLocTexMtx = shaderInstanceGetUniformLocation( CTR_ShaderProg.vertexShader, "texmtx");
++  if( CTR_iLocMVP<0 || CTR_iLocTexMtx<0) {
++    CPrintF( TRANS("SAM3DS CTR: shader uniform lookup failed (mvp=%d texmtx=%d)!\n"),
++             CTR_iLocMVP, CTR_iLocTexMtx);
++    return FALSE;
++  }
++
++  // vertex attribute layout (must match sam_vshader.v.pica + staging):
++  //   v0 = position float3, v1 = texcoord float4, v2 = colour float4
++  C3D_AttrInfo *pAttrInfo = C3D_GetAttrInfo();
++  AttrInfo_Init( pAttrInfo);
++  AttrInfo_AddLoader( pAttrInfo, 0, GPU_FLOAT, 3);
++  AttrInfo_AddLoader( pAttrInfo, 1, GPU_FLOAT, 4);
++  AttrInfo_AddLoader( pAttrInfo, 2, GPU_FLOAT, 4);
++
++  // TEV stages 1..5: passthrough. Stage 0 is programmed per draw.
++  for( INDEX iStage=1; iStage<6; iStage++) {
++    C3D_TexEnv env;
++    C3D_TexEnvInit( &env);
++    C3D_TexEnvSrc( &env, C3D_Both, GPU_PREVIOUS, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
++    C3D_TexEnvFunc( &env, C3D_Both, GPU_REPLACE);
++    C3D_SetTexEnv( iStage, &env);
++  }
++
++  // capability report (mirrors what InitContext_OGL publishes)
++  gl_ctTextureUnits     = 1;   // single-texture path for Build 3 (design doc)
++  gl_ctRealTextureUnits = 1;
++  gl_pixMaxTextureDimension = 2048;
++  gl_iMaxTextureAnisotropy  = 1;
++  gl_fMaxTextureLODBias     = 0.0f;
++  gl_iMaxTessellationLevel  = 0;
++  gl_iCurrentDepth = 24;
++  if( gl_gaAPI[GAT_CTR].ga_ctAdapters>0) {
++    CDisplayAdapter &da = gl_gaAPI[GAT_CTR].ga_adaAdapter[0];
++    da.da_strVendor   = "Nintendo";
++    da.da_strRenderer = "PICA200 (citro3d)";
++    da.da_strVersion  = "GAT_CTR 1";
++  }
++
++  // reset wrapper state to the same defaults InitContext_OGL establishes
++  for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) {
++    GFX_abTexture[iUnit] = FALSE;
++    GFX_iTexModulation[iUnit] = 1;
++  }
++  GFX_iActiveTexUnit = 0;
++  GFX_abTexture[0]   = TRUE;
++  GFX_bDithering     = TRUE;
++  GFX_bBlending      = FALSE;
++  GFX_bDepthTest     = FALSE;
++  GFX_bAlphaTest     = FALSE;
++  GFX_bClipPlane     = FALSE;
++  GFX_eCullFace      = GFX_NONE;
++  GFX_bFrontFace     = TRUE;   // CCW
++  GFX_bDepthWrite    = FALSE;
++  GFX_eDepthFunc     = GFX_LESS_EQUAL;
++  GFX_eBlendSrc      = GFX_ONE;
++  GFX_eBlendDst      = GFX_ONE;
++  GFX_fMinDepthRange = 0.0f;
++  GFX_fMaxDepthRange = 1.0f;
++  GFX_bColorArray    = FALSE;
++  GFX_bTruform       = FALSE;
++  GFX_bClipping      = TRUE;
++  GFX_bViewMatrix    = TRUE;
++  GFX_fLastL = GFX_fLastR = GFX_fLastT = GFX_fLastB = GFX_fLastN = GFX_fLastF = 0;
++
++  CTR_bC3DInit = TRUE;
++  CPrintF( TRANS("\n* CTR context created: *-----------------------------------\n"));
++  CPrintF( TRANS("  (Nintendo, PICA200 (citro3d), GAT_CTR 1)\n\n"));
++  return TRUE;
++}
++
++void CGfxLibrary::EndDriver_CTR(void)
++{
++  if( !CTR_bC3DInit) return;
++  CTR_EndFrame();
++  CTR_ShutdownBackend();   // free textures + staging ring while C3D lives
++  if( CTR_pTarget!=NULL) {
++    C3D_RenderTargetDelete( CTR_pTarget);
++    CTR_pTarget = NULL;
++  }
++  if( CTR_pDvlb!=NULL) {
++    DVLB_Free( CTR_pDvlb);
++    CTR_pDvlb = NULL;
++  }
++  C3D_Fini();
++  CTR_bC3DInit = FALSE;
++  if( CTR_bOwnsGfx) {
++    gfxExit();
++    CTR_bOwnsGfx = FALSE;
++  }
++}
++
++// prepare current viewport for rendering thru CTR (mirrors
++// SetCurrentViewport_OGL's structure)
++BOOL CGfxLibrary::SetCurrentViewport_CTR( CViewPort *pvp)
++{
++  // if must init entire backend
++  if( gl_ulFlags & GLF_INITONNEXTWINDOW)
++  {
++    gl_ulFlags &= ~GLF_INITONNEXTWINDOW;
++    // reopen window
++    pvp->CloseCanvas();
++    pvp->OpenCanvas();
++    // init now
++    gl_pvpActive = pvp; // remember as current viewport (before init)
++    if( !InitDriver_CTR()) return FALSE;
++    gl_ulFlags |= GLF_HASACCELERATION;
++    pvp->vp_ctDisplayChanges = gl_ctDriverChanges;
++    CTR_BeginFrame();
++    return TRUE;
++  }
++
++  // if window was not set for this driver
++  if( pvp->vp_ctDisplayChanges<gl_ctDriverChanges)
++  {
++    // reopen window
++    pvp->CloseCanvas();
++    pvp->OpenCanvas();
++    pvp->vp_ctDisplayChanges = gl_ctDriverChanges;
++  }
++
++  // remember as current window and make sure a frame is open
++  gl_pvpActive = pvp;
++  CTR_BeginFrame();
++  return TRUE;
++}
++
++#endif // PLATFORM_3DS
+diff --git a/Sources/Engine/Graphics/Gfx_CTR.h b/Sources/Engine/Graphics/Gfx_CTR.h
+new file mode 100644
+index 0000000..c32504f
+--- /dev/null
++++ b/Sources/Engine/Graphics/Gfx_CTR.h
+@@ -0,0 +1,84 @@
++/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
++/*
++ * Gfx_CTR.h -- Serious Sam New 3DS: shared declarations for the citro3d
++ * GFX backend (GAT_CTR), Phase 2.
++ *
++ * The backend is split in two translation units:
++ *   - Gfx_wrapper_CTR.cpp (included by Gfx_wrapper.cpp): the 46 wrapper
++ *     function pointers, the texture object table + upload, matrices,
++ *     vertex staging and draw submission.
++ *   - Gfx_CTR.cpp (own TU, PLATFORM_3DS only): the CGfxLibrary driver
++ *     glue -- InitDriver_CTR / EndDriver_CTR / SetCurrentViewport_CTR,
++ *     citro3d init/fini, frame begin/end, and the hardware clears used
++ *     by CDrawPort::Fill / FillZBuffer.
++ * This header is the seam between them (and the GfxLibrary / DrawPort /
++ * Texture / Adapter patch sites). Everything in it is PLATFORM_3DS-only;
++ * the header itself is inert on other platforms.
++ */
++#ifndef SE_INCL_GFX_CTR_H
++#define SE_INCL_GFX_CTR_H
++#ifdef PRAGMA_ONCE
++  #pragma once
++#endif
++
++#ifdef PLATFORM_3DS
++
++#include <3ds.h>
++#include <citro3d.h>
++
++class CTexParams;   // defined in Gfx_wrapper.h; not every includer has it
++
++/* Texture format codes for the CTR backend. These are private to the
++ * backend: TextureSettings (TS.ts_tf*) is filled with them by
++ * DetermineSupportedTextureFormats() and only the backend interprets
++ * them (via CTR_GetFormatPixRatio / UploadTexture_CTR). Build 3 maps
++ * every engine format to GPU_RGBA8 (see Gfx_wrapper_CTR.cpp header). */
++#define CTR_TF_RGBA8  0xC7000001UL
++#define CTR_TF_RGB8   0xC7000002UL
++#define CTR_TF_RGB5   0xC7000003UL
++#define CTR_TF_RGBA4  0xC7000004UL
++#define CTR_TF_RGB5A1 0xC7000005UL
++#define CTR_TF_LA8    0xC7000006UL
++#define CTR_TF_L8     0xC7000007UL
++
++/* ---- shared backend state (defined in Gfx_CTR.cpp) ------------------ */
++extern C3D_RenderTarget *CTR_pTarget;     // top-screen render target
++extern shaderProgram_s   CTR_ShaderProg;  // the one vertex shader program
++extern DVLB_s           *CTR_pDvlb;
++extern int               CTR_iLocMVP;     // fvec location of "mvp"
++extern int               CTR_iLocTexMtx;  // fvec location of "texmtx"
++extern BOOL              CTR_bC3DInit;    // citro3d is up
++extern BOOL              CTR_bInFrame;    // between FrameBegin/FrameEnd
++extern BOOL              CTR_bOwnsGfx;    // we called gfxInitDefault()
++
++/* ---- frame / driver glue (Gfx_CTR.cpp) ------------------------------ */
++// Begin a frame if none is active (called from SetCurrentViewport_CTR).
++// Binds the top-screen target and clears it (black, far depth).
++void CTR_BeginFrame(void);
++// End the current frame (called from CGfxLibrary::SwapBuffers).
++void CTR_EndFrame(void);
++// Full-target hardware clears in GL terms (colour 0xRRGGBBAA as an SE
++// COLOR; depth as a GL depth value 0..1). Used by CDrawPort::Fill /
++// FillZBuffer CTR arms. No-ops when no frame is active.
++void CTR_ClearColor( COLOR col);
++void CTR_ClearDepth( FLOAT fDepth);
++// Called at frame begin by Gfx_CTR.cpp: the wrapper backend's vertex
++// staging ring can be rewound once the previous frame is submitted.
++void CTR_ResetStaging(void);
++// Called by EndDriver_CTR before C3D_Fini: delete every C3D texture and
++// free the staging ring (the wrapper backend owns both).
++void CTR_ShutdownBackend(void);
++
++/* ---- texture seam (Gfx_wrapper_CTR.cpp) ----------------------------- */
++// Mirrors of the OGL backend's texture helpers, called from the shared
++// dispatchers in Gfx_wrapper.cpp and from UpdateLODBias.
++void  UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ulFormat, BOOL bNoDiscard);
++void  CTR_SetTexture( ULONG ulTexObject, CTexParams &tpLocal);   // bind + params
++void  MimicTexParams_CTR( CTexParams &tpLocal);
++INDEX GetTexturePixRatio_CTR( ULONG ulTextureObject);
++INDEX GetFormatPixRatio_CTR( ULONG ulTextureFormat);
++SLONG GetTextureSize_CTR( ULONG ulTexObject);   // level-0 size in bytes
++void  CTR_SetLODBias( FLOAT fBias);             // stored; applied at bind
++
++#endif // PLATFORM_3DS
++#endif // SE_INCL_GFX_CTR_H
+diff --git a/Sources/Engine/Graphics/Gfx_wrapper.cpp b/Sources/Engine/Graphics/Gfx_wrapper.cpp
+index b9b3790..5fdd8e7 100755
+--- a/Sources/Engine/Graphics/Gfx_wrapper.cpp
++++ b/Sources/Engine/Graphics/Gfx_wrapper.cpp
+@@ -20,6 +20,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ 
+ #include <Engine/Graphics/GfxProfile.h>
+ #include <Engine/Base/Statistics_Internal.h>
++#ifdef PLATFORM_3DS
++#include <Engine/Graphics/Gfx_CTR.h>   // SAM3DS: GAT_CTR backend seam
++#endif
+ 
+ //#include <d3dx8math.h>
+ //#pragma comment(lib, "d3dx8.lib")
+@@ -229,6 +232,12 @@ void UpdateLODBias( const FLOAT fLODBias)
+     }
+   }
+ #endif
++#ifdef PLATFORM_3DS
++  else if( eAPI==GAT_CTR)
++  { // stored; applied to textures at bind time
++    CTR_SetLODBias( fLODBias);
++  }
++#endif // PLATFORM_3DS
+ 
+   _sfStats.StopTimer(CStatForm::STI_GFXAPI);
+ }
+@@ -360,7 +369,12 @@ void gfxSetTexture( ULONG &ulTexObject, CTexParams &tpLocal)
+   if( eAPI==GAT_OGL) { // OpenGL
+     pglBindTexture( GL_TEXTURE_2D, ulTexObject);
+     MimicTexParams_OGL(tpLocal);
+-  } 
++  }
++#ifdef PLATFORM_3DS
++  else if( eAPI==GAT_CTR) { // SAM3DS: citro3d
++    CTR_SetTexture( ulTexObject, tpLocal);
++  }
++#endif // PLATFORM_3DS
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D) { // Direct3D
+     _ppd3dCurrentTexture = (LPDIRECT3DTEXTURE8*)&ulTexObject;
+@@ -389,6 +403,11 @@ void gfxUploadTexture( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ulF
+   if( eAPI==GAT_OGL) { // OpenGL
+     UploadTexture_OGL( pulTexture, pixWidth, pixHeight, (GLenum)ulFormat, bNoDiscard);
+   }
++#ifdef PLATFORM_3DS
++  else if( eAPI==GAT_CTR) { // SAM3DS: citro3d
++    UploadTexture_CTR( pulTexture, pixWidth, pixHeight, ulFormat, bNoDiscard);
++  }
++#endif // PLATFORM_3DS
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D) { // Direct3D
+     const LPDIRECT3DTEXTURE8 _pd3dLastTexture = *_ppd3dCurrentTexture;
+@@ -426,7 +445,10 @@ SLONG gfxGetTextureSize( ULONG ulTexObject, BOOL bHasMipmaps/*=TRUE*/)
+     pglBindTexture( GL_TEXTURE_2D, ulTexObject); 
+     BOOL bCompressed = FALSE;
+     if( _pGfx->gl_ulFlags & GLF_EXTC_ARB) {
+-      pglGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_COMPRESSED_ARB, (BOOL*)&bCompressed);
++      // SAM3DS: cast was (BOOL*) but pglGetTexLevelParameteriv takes GLint*;
++      // only compiled where BOOL==int. BOOL and GLint are both 32-bit, and
++      // the neighbouring calls already cast this way.
++      pglGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_COMPRESSED_ARB, (GLint*)&bCompressed);
+       OGL_CHECKERROR;
+     }
+     // for compressed textures, determine size directly
+@@ -454,6 +476,12 @@ SLONG gfxGetTextureSize( ULONG ulTexObject, BOOL bHasMipmaps/*=TRUE*/)
+     slMipSize = d3dSurfDesc.Size;
+   }
+ #endif // SE1_D3D
++#ifdef PLATFORM_3DS
++  else if( eAPI==GAT_CTR)
++  {
++    slMipSize = GetTextureSize_CTR( ulTexObject);
++  }
++#endif // PLATFORM_3DS
+ 
+   // eventually count in all the mipmaps (takes extra 33% of texture size)
+   extern INDEX gap_bAllowSingleMipmap;
+@@ -475,6 +503,9 @@ INDEX gfxGetTexturePixRatio( ULONG ulTextureObject)
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D) return GetTexturePixRatio_D3D( (LPDIRECT3DTEXTURE8)ulTextureObject);
+ #endif // SE1_D3D
++#ifdef PLATFORM_3DS
++  else if( eAPI==GAT_CTR) return GetTexturePixRatio_CTR( ulTextureObject);
++#endif // PLATFORM_3DS
+   else return 0;
+ }
+ 
+@@ -489,6 +520,9 @@ INDEX gfxGetFormatPixRatio( ULONG ulTextureFormat)
+ #ifdef SE1_D3D
+   else if( eAPI==GAT_D3D) return GetFormatPixRatio_D3D( (D3DFORMAT)ulTextureFormat);
+ #endif // SE1_D3D
++#ifdef PLATFORM_3DS
++  else if( eAPI==GAT_CTR) return GetFormatPixRatio_CTR( ulTextureFormat);
++#endif // PLATFORM_3DS
+   else return 0;
+ }
+ 
+@@ -666,6 +700,9 @@ extern ULONG gfxGetColorMask(void)
+ 
+ #include "Gfx_wrapper_OpenGL.cpp"
+ #include "Gfx_wrapper_Direct3D.cpp"
++#ifdef PLATFORM_3DS
++#include "Gfx_wrapper_CTR.cpp"   // SAM3DS: citro3d backend (GAT_CTR)
++#endif
+ 
+ 
+ 
+@@ -797,6 +834,58 @@ void GFX_SetFunctionPointers( INDEX iAPI)
+     gfxSetColorMask         = &d3d_SetColorMask;
+   }
+ #endif // SE1_D3D
++#ifdef PLATFORM_3DS
++  // SAM3DS: citro3d (Gfx_wrapper_CTR.cpp)
++  else if( iAPI==(INDEX)GAT_CTR)
++  {
++    gfxEnableDepthWrite     = &ctr_EnableDepthWrite;
++    gfxEnableDepthBias      = &ctr_EnableDepthBias;
++    gfxEnableDepthTest      = &ctr_EnableDepthTest;
++    gfxEnableAlphaTest      = &ctr_EnableAlphaTest;
++    gfxEnableBlend          = &ctr_EnableBlend;
++    gfxEnableDither         = &ctr_EnableDither;
++    gfxEnableTexture        = &ctr_EnableTexture;
++    gfxEnableClipping       = &ctr_EnableClipping;
++    gfxEnableClipPlane      = &ctr_EnableClipPlane;
++    gfxEnableTruform        = &ctr_EnableTruform;
++    gfxDisableDepthWrite    = &ctr_DisableDepthWrite;
++    gfxDisableDepthBias     = &ctr_DisableDepthBias;
++    gfxDisableDepthTest     = &ctr_DisableDepthTest;
++    gfxDisableAlphaTest     = &ctr_DisableAlphaTest;
++    gfxDisableBlend         = &ctr_DisableBlend;
++    gfxDisableDither        = &ctr_DisableDither;
++    gfxDisableTexture       = &ctr_DisableTexture;
++    gfxDisableClipping      = &ctr_DisableClipping;
++    gfxDisableClipPlane     = &ctr_DisableClipPlane;
++    gfxDisableTruform       = &ctr_DisableTruform;
++    gfxBlendFunc            = &ctr_BlendFunc;
++    gfxDepthFunc            = &ctr_DepthFunc;
++    gfxDepthRange           = &ctr_DepthRange;
++    gfxCullFace             = &ctr_CullFace;
++    gfxFrontFace            = &ctr_FrontFace;
++    gfxClipPlane            = &ctr_ClipPlane;
++    gfxSetOrtho             = &ctr_SetOrtho;
++    gfxSetFrustum           = &ctr_SetFrustum;
++    gfxSetTextureMatrix     = &ctr_SetTextureMatrix;
++    gfxSetViewMatrix        = &ctr_SetViewMatrix;
++    gfxPolygonMode          = &ctr_PolygonMode;
++    gfxSetTextureWrapping   = &ctr_SetTextureWrapping;
++    gfxSetTextureModulation = &ctr_SetTextureModulation;
++    gfxGenerateTexture      = &ctr_GenerateTexture;
++    gfxDeleteTexture        = &ctr_DeleteTexture;
++    gfxSetVertexArray       = &ctr_SetVertexArray;
++    gfxSetNormalArray       = &ctr_SetNormalArray;
++    gfxSetTexCoordArray     = &ctr_SetTexCoordArray;
++    gfxSetColorArray        = &ctr_SetColorArray;
++    gfxDrawElements         = &ctr_DrawElements;
++    gfxSetConstantColor     = &ctr_SetConstantColor;
++    gfxEnableColorArray     = &ctr_EnableColorArray;
++    gfxDisableColorArray    = &ctr_DisableColorArray;
++    gfxFinish               = &ctr_Finish;
++    gfxLockArrays           = &ctr_LockArrays;
++    gfxSetColorMask         = &ctr_SetColorMask;
++  }
++#endif // PLATFORM_3DS
+   // NONE!
+   else
+   {
+diff --git a/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
+new file mode 100644
+index 0000000..438a0d6
+--- /dev/null
++++ b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
+@@ -0,0 +1,937 @@
++/*
++ * Gfx_wrapper_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
++ *
++ * The citro3d GFX backend (GAT_CTR) behind the engine's Gfx wrapper
++ * seam: all 46 wrapper function pointers, the texture object table and
++ * upload path, matrix composition, vertex staging and draw submission.
++ * Included by Gfx_wrapper.cpp (PLATFORM_3DS only), mirroring how
++ * Gfx_wrapper_OpenGL.cpp / Gfx_wrapper_Direct3D.cpp plug in. Driver
++ * glue (citro3d init, frames, clears) lives in Gfx_CTR.cpp.
++ *
++ * Design (full record: phase2/renderer-design.md):
++ *  - Wrapper state globals (GFX_*) remain the single source of truth,
++ *    maintained with the same cache behaviour as the OGL backend.
++ *    citro3d state is EMITTED FROM those globals at draw time, so the
++ *    ctr_* state functions are cheap flag writes, exactly like-for-like
++ *    with ogl_* semantics.
++ *  - Matrices are composed on CPU (MVP = projection x view) and folded
++ *    into PICA200 conventions at upload: framebuffer tilt
++ *    (x' = y, y' = -x) and the depth-range remap (z' = a*z + b*w,
++ *    a = -(far-near)/2, b = 1-(near+far)/2), which inverts depth --
++ *    hence the flipped depth-compare table below. (Same folds as the
++ *    JK project's gl-layer; the Jak renderer confirms the convention
++ *    on hardware: libctru matrices + GPU_GREATER + clear depth 0.)
++ *  - Textures: engine uploads packed RGBA32 + full mip chain; we
++ *    convert (Build 3: everything to GPU_RGBA8), Morton-swizzle each
++ *    level into heap staging and C3D_TexLoadImage it -- never a CPU
++ *    write into texture memory (JK Build 4 crash lesson: VRAM texture
++ *    memory is CPU-read-only under the CIA RSF).
++ *  - Vertex data is expanded into an interleaved staging ring in
++ *    linear memory at draw time (positions float3 / texcoords float4 /
++ *    colours float4) because the GPU reads it asynchronously.
++ */
++
++#ifdef PLATFORM_3DS
++
++#include <Engine/Graphics/Gfx_CTR.h>
++#include <Engine/Base/Console.h>      // CPrintF (not pulled in by this TU)
++#include <Engine/Base/Translation.h>  // TRANS
++
++/* ------------------------------------------------------------------ */
++/* backend-local state                                                 */
++/* ------------------------------------------------------------------ */
++
++// matrices in row-major math convention: clip_i = sum_j M[i][j] * v_j
++static FLOAT CTR_afProj[16];       // projection (ortho/frustum)
++static FLOAT CTR_afView[16];       // view (modelview)
++static FLOAT CTR_afTexMtx[GFX_MAXTEXUNITS][16]; // per-unit texture matrix
++static BOOL  CTR_bProjSet = FALSE;
++
++// bound arrays (set by the array pointers, consumed by DrawElements)
++static GFXVertex4  *CTR_pvtxArray = NULL;
++static GFXNormal   *CTR_pnorArray = NULL;
++static GFXTexCoord *CTR_aptexArray[GFX_MAXTEXUNITS] = { NULL, NULL, NULL, NULL };
++static BOOL         CTR_abTex4[GFX_MAXTEXUNITS]     = { FALSE, FALSE, FALSE, FALSE };
++static GFXColor    *CTR_pcolArray = NULL;
++static FLOAT        CTR_afConstColor[4] = { 1, 1, 1, 1 };  // r,g,b,a
++
++static GfxPolyMode  CTR_ePolyMode = GFX_FILL;
++static BOOL         CTR_bDepthBias = FALSE;   // recorded, not emitted (no HW polygon offset)
++static DOUBLE       CTR_adClipPlane[4] = { 0, 0, 0, 0 }; // recorded, not emitted (no HW clip planes)
++static FLOAT        CTR_fLODBias = 0.0f;      // applied to textures at bind
++
++static void CTR_MtxIdentity( FLOAT *pf)
++{
++  memset( pf, 0, 16*sizeof(FLOAT));
++  pf[0] = pf[5] = pf[10] = pf[15] = 1.0f;
++}
++
++// pfOut = pfA x pfB (apply pfB first, then pfA), row-major math convention
++static void CTR_MtxMultiply( FLOAT *pfOut, const FLOAT *pfA, const FLOAT *pfB)
++{
++  FLOAT af[16];
++  for( INDEX i=0; i<4; i++) {
++    for( INDEX j=0; j<4; j++) {
++      af[i*4+j] = pfA[i*4+0]*pfB[0*4+j] + pfA[i*4+1]*pfB[1*4+j]
++                + pfA[i*4+2]*pfB[2*4+j] + pfA[i*4+3]*pfB[3*4+j];
++    }
++  }
++  memcpy( pfOut, af, sizeof(af));
++}
++
++// GL column-major float[16] -> row-major math convention
++static void CTR_MtxFromGL( FLOAT *pfOut, const FLOAT *pfGL)
++{
++  for( INDEX i=0; i<4; i++)
++    for( INDEX j=0; j<4; j++)
++      pfOut[i*4+j] = pfGL[j*4+i];
++}
++
++// upload a row-major math matrix into a C3D_Mtx via NAMED fields only
++// (C3D_FVec stores components reversed in memory; raw float copies
++// scramble the matrix -- the JK layer's hard-won rule).
++static void CTR_MtxToC3D( C3D_Mtx *pOut, const FLOAT *pf)
++{
++  for( INDEX i=0; i<4; i++) {
++    pOut->r[i].x = pf[i*4+0];
++    pOut->r[i].y = pf[i*4+1];
++    pOut->r[i].z = pf[i*4+2];
++    pOut->r[i].w = pf[i*4+3];
++  }
++}
++
++// compose MVP = proj x view, fold tilt + depth-range, upload both uniforms
++static void CTR_UploadMatrices(void)
++{
++  FLOAT afMVP[16];
++  CTR_MtxMultiply( afMVP, CTR_afProj, CTR_afView);
++
++  // PICA folds (see header): tilt rows, then z-row remap from depth range
++  const FLOAT fA = -(GFX_fMaxDepthRange - GFX_fMinDepthRange) * 0.5f;
++  const FLOAT fB = 1.0f - (GFX_fMinDepthRange + GFX_fMaxDepthRange) * 0.5f;
++  FLOAT afFold[16];
++  for( INDEX j=0; j<4; j++) {
++    afFold[0*4+j] =  afMVP[1*4+j];                    // x' =  y
++    afFold[1*4+j] = -afMVP[0*4+j];                    // y' = -x
++    afFold[2*4+j] =  fA*afMVP[2*4+j] + fB*afMVP[3*4+j];
++    afFold[3*4+j] =  afMVP[3*4+j];
++  }
++  C3D_Mtx mtx;
++  CTR_MtxToC3D( &mtx, afFold);
++  C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocMVP, &mtx);
++
++  // texture matrix for unit 0 (identity when the engine never set one)
++  CTR_MtxToC3D( &mtx, CTR_afTexMtx[0]);
++  C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocTexMtx, &mtx);
++}
++
++/* ------------------------------------------------------------------ */
++/* state functions (mirror the OGL backend's cache behaviour; the      */
++/* actual citro3d state is emitted at draw time from these globals)    */
++/* ------------------------------------------------------------------ */
++
++static void ctr_EnableDepthWrite(void)
++{
++  if( GFX_bDepthWrite) return;
++  GFX_bDepthWrite = TRUE;
++}
++static void ctr_DisableDepthWrite(void)
++{
++  if( !GFX_bDepthWrite) return;
++  GFX_bDepthWrite = FALSE;
++}
++static void ctr_EnableDepthBias(void)  { CTR_bDepthBias = TRUE;  }  // recorded only
++static void ctr_DisableDepthBias(void) { CTR_bDepthBias = FALSE; }  // recorded only
++static void ctr_EnableDepthTest(void)
++{
++  if( GFX_bDepthTest) return;
++  GFX_bDepthTest = TRUE;
++}
++static void ctr_DisableDepthTest(void)
++{
++  if( !GFX_bDepthTest) return;
++  GFX_bDepthTest = FALSE;
++}
++static void ctr_EnableAlphaTest(void)
++{
++  if( GFX_bAlphaTest) return;
++  GFX_bAlphaTest = TRUE;
++}
++static void ctr_DisableAlphaTest(void)
++{
++  if( !GFX_bAlphaTest) return;
++  GFX_bAlphaTest = FALSE;
++}
++static void ctr_EnableBlend(void)
++{
++  if( GFX_bBlending) return;
++  GFX_bBlending = TRUE;
++}
++static void ctr_DisableBlend(void)
++{
++  if( !GFX_bBlending) return;
++  GFX_bBlending = FALSE;
++}
++static void ctr_EnableDither(void)
++{
++  if( GFX_bDithering) return;
++  GFX_bDithering = TRUE;
++}
++static void ctr_DisableDither(void)
++{
++  if( !GFX_bDithering) return;
++  GFX_bDithering = FALSE;
++}
++static void ctr_EnableTexture(void)
++{
++  if( GFX_abTexture[GFX_iActiveTexUnit]) return;
++  GFX_abTexture[GFX_iActiveTexUnit] = TRUE;
++}
++static void ctr_DisableTexture(void)
++{
++  if( !GFX_abTexture[GFX_iActiveTexUnit]) return;
++  GFX_abTexture[GFX_iActiveTexUnit] = FALSE;
++}
++static void ctr_EnableClipping(void)
++{
++  if( GFX_bClipping) return;
++  GFX_bClipping = TRUE;
++}
++static void ctr_DisableClipping(void)
++{
++  if( !GFX_bClipping) return;
++  GFX_bClipping = FALSE;
++}
++static void ctr_EnableClipPlane(void)
++{
++  if( GFX_bClipPlane) return;
++  GFX_bClipPlane = TRUE;   // plane itself recorded in ctr_ClipPlane; not emitted
++}
++static void ctr_DisableClipPlane(void)
++{
++  if( !GFX_bClipPlane) return;
++  GFX_bClipPlane = FALSE;
++}
++static void ctr_EnableTruform(void)
++{
++  // no tessellation on PICA for this backend; state only
++  GFX_bTruform = TRUE;
++}
++static void ctr_DisableTruform(void)
++{
++  GFX_bTruform = FALSE;
++}
++
++static void ctr_BlendFunc( GfxBlend eSrc, GfxBlend eDst)
++{
++  if( eSrc==GFX_eBlendSrc && eDst==GFX_eBlendDst && gap_bOptimizeStateChanges) return;
++  GFX_eBlendSrc = eSrc;
++  GFX_eBlendDst = eDst;
++}
++
++static void ctr_DepthFunc( GfxComp eFunc)
++{
++  if( eFunc==GFX_eDepthFunc && gap_bOptimizeStateChanges) return;
++  GFX_eDepthFunc = eFunc;
++}
++
++static void ctr_DepthRange( FLOAT fMin, FLOAT fMax)
++{
++  if( GFX_fMinDepthRange==fMin && GFX_fMaxDepthRange==fMax && gap_bOptimizeStateChanges) return;
++  GFX_fMinDepthRange = fMin;
++  GFX_fMaxDepthRange = fMax;
++}
++
++static void ctr_SetColorMask( ULONG ulColorMask)
++{
++  _ulCurrentColorMask = ulColorMask;   // emitted at draw time
++}
++
++static void ctr_CullFace( GfxFace eFace)
++{
++  if( eFace==GFX_eCullFace && gap_bOptimizeStateChanges) return;
++  GFX_eCullFace = eFace;
++}
++
++static void ctr_FrontFace( GfxFace eFace)
++{
++  const BOOL bCCW = (eFace==GFX_CCW);
++  if( bCCW==GFX_bFrontFace && gap_bOptimizeStateChanges) return;
++  GFX_bFrontFace = bCCW;
++}
++
++static void ctr_ClipPlane( const DOUBLE *pdPlane)
++{
++  if( pdPlane!=NULL) memcpy( CTR_adClipPlane, pdPlane, sizeof(CTR_adClipPlane));
++  // recorded only: PICA200 has no user clip planes (disposition in design doc)
++}
++
++static void ctr_PolygonMode( GfxPolyMode ePolyMode)
++{
++  CTR_ePolyMode = ePolyMode;   // LINE/POINT degrade to FILL for now (design doc)
++}
++
++/* ------------------------------------------------------------------ */
++/* matrices                                                            */
++/* ------------------------------------------------------------------ */
++
++static void ctr_SetOrtho( const FLOAT fLeft, const FLOAT fRight, const FLOAT fTop,
++                          const FLOAT fBottom, const FLOAT fNear, const FLOAT fFar,
++                          const BOOL bSubPixelAdjust)
++{
++  (void)bSubPixelAdjust;   // the OGL backend ignores it too
++  // cached? (same GFX_fLast* convention as ogl_SetOrtho)
++  if( GFX_fLastL==fLeft  && GFX_fLastT==fTop    && GFX_fLastN==fNear
++   && GFX_fLastR==fRight && GFX_fLastB==fBottom && GFX_fLastF==fFar && gap_bOptimizeStateChanges) return;
++  GFX_fLastL = fLeft;   GFX_fLastT = fTop;     GFX_fLastN = fNear;
++  GFX_fLastR = fRight;  GFX_fLastB = fBottom;  GFX_fLastF = fFar;
++
++  // glOrtho(fLeft, fRight, fBottom, fTop, fNear, fFar), row-major math
++  const FLOAT fSx =  2.0f/(fRight-fLeft);
++  const FLOAT fSy =  2.0f/(fTop-fBottom);
++  const FLOAT fSz = -2.0f/(fFar-fNear);
++  CTR_MtxIdentity( CTR_afProj);
++  CTR_afProj[0]  = fSx;  CTR_afProj[3]  = -(fRight+fLeft)/(fRight-fLeft);
++  CTR_afProj[5]  = fSy;  CTR_afProj[7]  = -(fTop+fBottom)/(fTop-fBottom);
++  CTR_afProj[10] = fSz;  CTR_afProj[11] = -(fFar+fNear)/(fFar-fNear);
++  CTR_bProjSet = TRUE;
++}
++
++static void ctr_SetFrustum( const FLOAT fLeft, const FLOAT fRight,
++                            const FLOAT fTop,  const FLOAT fBottom,
++                            const FLOAT fNear, const FLOAT fFar)
++{
++  // cached? (frustum stores negated values -- the tree's convention)
++  if( GFX_fLastL==-fLeft  && GFX_fLastT==-fTop    && GFX_fLastN==-fNear
++   && GFX_fLastR==-fRight && GFX_fLastB==-fBottom && GFX_fLastF==-fFar && gap_bOptimizeStateChanges) return;
++  GFX_fLastL = -fLeft;   GFX_fLastT = -fTop;     GFX_fLastN = -fNear;
++  GFX_fLastR = -fRight;  GFX_fLastB = -fBottom;  GFX_fLastF = -fFar;
++
++  // glFrustum(fLeft, fRight, fBottom, fTop, fNear, fFar), row-major math
++  const FLOAT fA = (fRight+fLeft)/(fRight-fLeft);
++  const FLOAT fB = (fTop+fBottom)/(fTop-fBottom);
++  const FLOAT fC = -(fFar+fNear)/(fFar-fNear);
++  const FLOAT fD = -2.0f*fFar*fNear/(fFar-fNear);
++  memset( CTR_afProj, 0, sizeof(CTR_afProj));
++  CTR_afProj[0]  = 2.0f*fNear/(fRight-fLeft);
++  CTR_afProj[2]  = fA;
++  CTR_afProj[5]  = 2.0f*fNear/(fTop-fBottom);
++  CTR_afProj[6]  = fB;
++  CTR_afProj[10] = fC;
++  CTR_afProj[11] = fD;
++  CTR_afProj[14] = -1.0f;
++  CTR_bProjSet = TRUE;
++}
++
++static void ctr_SetViewMatrix( const FLOAT *pfMatrix)
++{
++  // cached? (only identity matrix) -- mirrors ogl_SetViewMatrix
++  if( pfMatrix==NULL && GFX_bViewMatrix==NONE && gap_bOptimizeStateChanges) return;
++  GFX_bViewMatrix = (pfMatrix!=NULL);
++  if( pfMatrix!=NULL) CTR_MtxFromGL( CTR_afView, pfMatrix);
++  else CTR_MtxIdentity( CTR_afView);
++}
++
++static void ctr_SetTextureMatrix( const FLOAT *pfMatrix)
++{
++  if( pfMatrix!=NULL) CTR_MtxFromGL( CTR_afTexMtx[GFX_iActiveTexUnit], pfMatrix);
++  else CTR_MtxIdentity( CTR_afTexMtx[GFX_iActiveTexUnit]);
++}
++
++
++/* ------------------------------------------------------------------ */
++/* texture wrapping / modulation (pointer functions; the texture      */
++/* table itself is further down)                                       */
++/* ------------------------------------------------------------------ */
++
++static void ctr_SetTextureWrapping( enum GfxWrap eWrapU, enum GfxWrap eWrapV)
++{
++  _tpGlobal[GFX_iActiveTexUnit].tp_eWrapU = eWrapU;
++  _tpGlobal[GFX_iActiveTexUnit].tp_eWrapV = eWrapV;
++}
++
++static void ctr_SetTextureModulation( INDEX iScale)
++{
++  GFX_iTexModulation[GFX_iActiveTexUnit] = iScale;
++}
++
++/* ------------------------------------------------------------------ */
++/* vertex arrays                                                       */
++/* ------------------------------------------------------------------ */
++
++static BOOL CTR_bTexArrSet[GFX_MAXTEXUNITS] = { FALSE, FALSE, FALSE, FALSE };
++static BOOL CTR_bNorArrSet = FALSE;
++
++static void ctr_SetVertexArray( GFXVertex4 *pvtx, INDEX ctVtx)
++{
++  GFX_ctVertices = ctVtx;
++  CTR_pvtxArray = pvtx;
++  // mirrors ogl_SetVertexArray: texcoord/color/normal arrays are
++  // disabled until re-set
++  for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) CTR_bTexArrSet[iUnit] = FALSE;
++  CTR_bNorArrSet = FALSE;
++  GFX_bColorArray = FALSE;
++}
++
++static void ctr_SetNormalArray( GFXNormal *pnor)
++{
++  CTR_pnorArray = pnor;      // accepted; the shader does not consume
++  CTR_bNorArrSet = TRUE;     // normals (SE1 lights on the CPU)
++}
++
++static void ctr_SetTexCoordArray( GFXTexCoord *ptex, BOOL b4)
++{
++  CTR_aptexArray[GFX_iActiveTexUnit] = ptex;
++  CTR_abTex4[GFX_iActiveTexUnit] = b4;
++  CTR_bTexArrSet[GFX_iActiveTexUnit] = TRUE;
++}
++
++static void ctr_EnableColorArray(void)
++{
++  if( GFX_bColorArray && gap_bOptimizeStateChanges) return;
++  GFX_bColorArray = TRUE;
++}
++static void ctr_DisableColorArray(void)
++{
++  if( !GFX_bColorArray && gap_bOptimizeStateChanges) return;
++  GFX_bColorArray = FALSE;
++}
++
++static void ctr_SetColorArray( GFXColor *pcol)
++{
++  ctr_EnableColorArray();
++  CTR_pcolArray = pcol;
++}
++
++static void ctr_SetConstantColor( COLOR col)
++{
++  ctr_DisableColorArray();
++  const GFXColor gfxcol(col);
++  CTR_afConstColor[0] = gfxcol.ub.r/255.0f;
++  CTR_afConstColor[1] = gfxcol.ub.g/255.0f;
++  CTR_afConstColor[2] = gfxcol.ub.b/255.0f;
++  CTR_afConstColor[3] = gfxcol.ub.a/255.0f;
++}
++
++static void ctr_Finish(void)
++{
++  // glFinish waits for the GPU; citro3d's frame sync is the equivalent
++  // (this citro3d exposes no bare flush call).
++  if( CTR_bC3DInit) C3D_FrameSync();
++}
++
++static void ctr_LockArrays(void)
++{
++  // no-op: staging copies the arrays at draw time, so there is nothing
++  // to lock (and _bCVAReallyLocked stays FALSE, keeping gfxUnlockArrays
++  // a no-op as well).
++}
++
++/* ------------------------------------------------------------------ */
++/* vertex staging ring (linear memory; rewound at frame begin)         */
++/* ------------------------------------------------------------------ */
++
++struct CTRVtx {
++  FLOAT x, y, z;        // position
++  FLOAT s, t, r, q;     // texcoord (expanded to 4 floats)
++  FLOAT cr, cg, cb, ca; // colour (expanded to floats)
++};
++
++static UBYTE *CTR_pubStage = NULL;
++static size_t CTR_slStageSize = 0;
++static size_t CTR_slStageOff = 0;
++static BOOL   CTR_bStageWarned = FALSE;
++
++#define CTR_STAGE_BYTES      (8*1024*1024)
++#define CTR_STAGE_BYTES_MIN  (2*1024*1024)
++
++void CTR_ResetStaging(void)
++{
++  CTR_slStageOff = 0;
++}
++
++static void *CTR_StageAlloc( size_t slBytes)
++{
++  if( CTR_pubStage==NULL) {
++    CTR_pubStage = (UBYTE*)linearAlloc( CTR_STAGE_BYTES);
++    if( CTR_pubStage!=NULL) CTR_slStageSize = CTR_STAGE_BYTES;
++    else {
++      CTR_pubStage = (UBYTE*)linearAlloc( CTR_STAGE_BYTES_MIN);
++      if( CTR_pubStage!=NULL) CTR_slStageSize = CTR_STAGE_BYTES_MIN;
++      else {
++        if( !CTR_bStageWarned) {
++          CTR_bStageWarned = TRUE;
++          CPrintF( TRANS("SAM3DS CTR: vertex staging allocation failed!\n"));
++        }
++        return NULL;
++      }
++    }
++  }
++  slBytes = (slBytes + 15) & ~size_t(15);
++  if( CTR_slStageOff + slBytes > CTR_slStageSize) {
++    // ring full mid-frame: sync with the GPU, then rewind (rare; the
++    // menu never comes close -- see design doc)
++    C3D_FrameSync();
++    CTR_slStageOff = 0;
++    if( slBytes > CTR_slStageSize) return NULL;   // single draw too big
++  }
++  void *pv = CTR_pubStage + CTR_slStageOff;
++  CTR_slStageOff += slBytes;
++  return pv;
++}
++
++/* ------------------------------------------------------------------ */
++/* draw-time state emission (from the wrapper globals)                 */
++/* ------------------------------------------------------------------ */
++
++struct CTRTexObj {
++  ULONG   ulName;         // engine texture name (0 = free slot)
++  C3D_Tex tex;            // citro3d texture (valid when bAllocated)
++  BOOL    bAllocated;
++  PIX     pixW, pixH;     // level-0 dims as uploaded (unpadded)
++  PIX     pixAllocW, pixAllocH; // allocated (POT-padded) dims
++  ULONG   ulFormat;       // CTR_TF_* code last uploaded
++  INDEX   iLevels;        // allocated mip levels
++};
++#define CTR_MAXTEXTURES 1024
++static CTRTexObj  CTR_aTex[CTR_MAXTEXTURES];
++static ULONG      CTR_ulNextTexName = 1;
++static CTRTexObj *CTR_apBoundTex[GFX_MAXTEXUNITS] = { NULL, NULL, NULL, NULL };
++
++static GPU_BLENDFACTOR CTR_BlendFactor( GfxBlend eBlend)
++{
++  switch( eBlend) {
++    case GFX_ONE:           return GPU_ONE;
++    case GFX_ZERO:          return GPU_ZERO;
++    case GFX_SRC_COLOR:     return GPU_SRC_COLOR;
++    case GFX_INV_SRC_COLOR: return GPU_ONE_MINUS_SRC_COLOR;
++    case GFX_DST_COLOR:     return GPU_DST_COLOR;
++    case GFX_INV_DST_COLOR: return GPU_ONE_MINUS_DST_COLOR;
++    case GFX_SRC_ALPHA:     return GPU_SRC_ALPHA;
++    case GFX_INV_SRC_ALPHA: return GPU_ONE_MINUS_SRC_ALPHA;
++    default:                return GPU_ONE;
++  }
++}
++
++static GPU_TESTFUNC CTR_DepthFuncFlipped( GfxComp eFunc)
++{
++  // depth is inverted vs GL by the z-row fold (see header)
++  switch( eFunc) {
++    case GFX_NEVER:         return GPU_NEVER;
++    case GFX_LESS:          return GPU_GREATER;
++    case GFX_LESS_EQUAL:    return GPU_GEQUAL;
++    case GFX_EQUAL:         return GPU_EQUAL;
++    case GFX_NOT_EQUAL:     return GPU_NOTEQUAL;
++    case GFX_GREATER_EQUAL: return GPU_LEQUAL;
++    case GFX_GREATER:       return GPU_LESS;
++    case GFX_ALWAYS:        return GPU_ALWAYS;
++    default:                return GPU_GEQUAL;
++  }
++}
++
++static void CTR_EmitState(void)
++{
++  // culling (this citro3d has no CW cull modes: with CW front faces,
++  // culling the FRONT faces is exactly culling the CCW-BACK faces)
++  GPU_CULLMODE eCull = GPU_CULL_NONE;
++  if( GFX_eCullFace==GFX_FRONT)     eCull = GFX_bFrontFace ? GPU_CULL_FRONT_CCW : GPU_CULL_BACK_CCW;
++  else if( GFX_eCullFace==GFX_BACK) eCull = GFX_bFrontFace ? GPU_CULL_BACK_CCW  : GPU_CULL_FRONT_CCW;
++  C3D_CullFace( eCull);
++
++  // depth test + the shared write-mask word (colour mask + depth write)
++  ULONG ulMask = 0;
++  if( (_ulCurrentColorMask&CT_RMASK)==CT_RMASK) ulMask |= GPU_WRITE_RED;
++  if( (_ulCurrentColorMask&CT_GMASK)==CT_GMASK) ulMask |= GPU_WRITE_GREEN;
++  if( (_ulCurrentColorMask&CT_BMASK)==CT_BMASK) ulMask |= GPU_WRITE_BLUE;
++  if( (_ulCurrentColorMask&CT_AMASK)==CT_AMASK) ulMask |= GPU_WRITE_ALPHA;
++  if( GFX_bDepthTest && GFX_bDepthWrite) ulMask |= GPU_WRITE_DEPTH;
++  C3D_DepthTest( GFX_bDepthTest!=FALSE, CTR_DepthFuncFlipped( GFX_eDepthFunc), (GPU_WRITEMASK)ulMask);
++
++  // alpha test: the engine's fixed default is GEQUAL 0.5 (InitContext_OGL)
++  if( GFX_bAlphaTest) C3D_AlphaTest( true, GPU_GEQUAL, 128);
++  else C3D_AlphaTest( false, GPU_ALWAYS, 0);
++
++  // blending (same factors for colour and alpha, like glBlendFunc)
++  if( GFX_bBlending) {
++    const GPU_BLENDFACTOR eSrc = CTR_BlendFactor( GFX_eBlendSrc);
++    const GPU_BLENDFACTOR eDst = CTR_BlendFactor( GFX_eBlendDst);
++    C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD, eSrc, eDst, eSrc, eDst);
++  } else {
++    C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
++  }
++
++  // TEV stage 0: texture0 x primary colour (modulate), or colour alone
++  C3D_TexEnv env;
++  C3D_TexEnvInit( &env);
++  CTRTexObj *ptx = CTR_apBoundTex[0];
++  const BOOL bTextured = GFX_abTexture[0] && ptx!=NULL && ptx->bAllocated;
++  if( bTextured) {
++    C3D_TexBind( 0, &ptx->tex);
++    C3D_TexEnvSrc( &env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
++    C3D_TexEnvFunc( &env, C3D_Both, GPU_MODULATE);
++    if( GFX_iTexModulation[0]==2) C3D_TexEnvScale( &env, C3D_RGB, GPU_TEVSCALE_2);
++  } else {
++    C3D_TexEnvSrc( &env, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
++    C3D_TexEnvFunc( &env, C3D_Both, GPU_REPLACE);
++  }
++  C3D_SetTexEnv( 0, &env);
++}
++
++/* ------------------------------------------------------------------ */
++/* the draw                                                            */
++/* ------------------------------------------------------------------ */
++
++static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
++{
++  if( !CTR_bC3DInit || !CTR_bInFrame) return;
++  if( CTR_pvtxArray==NULL || GFX_ctVertices<=0 || ctElem<=0) return;
++  _pGfx->gl_ctTotalTriangles += ctElem/3;   // for profiling (as OGL)
++
++  const INDEX ctVtx = GFX_ctVertices;
++
++  // stage vertices (expanded to the shader's interleaved layout)
++  CTRVtx *pvStage = (CTRVtx*)CTR_StageAlloc( sizeof(CTRVtx) * ctVtx);
++  if( pvStage==NULL) return;
++  const GFXTexCoord  *ptex2 = CTR_bTexArrSet[0] ? CTR_aptexArray[0] : NULL;
++  const GFXTexCoord4 *ptex4 = (const GFXTexCoord4*)ptex2;
++  const BOOL bTex4 = CTR_abTex4[0];
++  const BOOL bColArr = GFX_bColorArray && CTR_pcolArray!=NULL;
++  for( INDEX i=0; i<ctVtx; i++) {
++    CTRVtx &dv = pvStage[i];
++    const GFXVertex4 &sv = CTR_pvtxArray[i];
++    dv.x = sv.x; dv.y = sv.y; dv.z = sv.z;
++    if( ptex2!=NULL) {
++      if( bTex4) { dv.s = ptex4[i].s; dv.t = ptex4[i].t; dv.r = ptex4[i].r; dv.q = ptex4[i].q; }
++      else       { dv.s = ptex2[i].uv.u; dv.t = ptex2[i].uv.v; dv.r = 0.0f; dv.q = 1.0f; }
++    } else { dv.s = 0.0f; dv.t = 0.0f; dv.r = 0.0f; dv.q = 1.0f; }
++    if( bColArr) {
++      const GFXColor &sc = CTR_pcolArray[i];
++      dv.cr = sc.ub.r/255.0f; dv.cg = sc.ub.g/255.0f;
++      dv.cb = sc.ub.b/255.0f; dv.ca = sc.ub.a/255.0f;
++    } else {
++      dv.cr = CTR_afConstColor[0]; dv.cg = CTR_afConstColor[1];
++      dv.cb = CTR_afConstColor[2]; dv.ca = CTR_afConstColor[3];
++    }
++  }
++  GSPGPU_FlushDataCache( pvStage, sizeof(CTRVtx) * ctVtx);
++
++  // stage indices (NULL source = GL_QUADS: expand 4 verts -> 2 triangles
++  // with the engine's own quad index pattern from _aiCommonQuads)
++  const INDEX ctIdx = (pidx==NULL) ? (ctVtx/4)*6 : ctElem;
++  INDEX_T *pidxStage = (INDEX_T*)CTR_StageAlloc( sizeof(INDEX_T) * ctIdx);
++  if( pidxStage==NULL) return;
++  if( pidx!=NULL) {
++    memcpy( pidxStage, pidx, sizeof(INDEX_T) * ctIdx);
++  } else {
++    INDEX k = 0;
++    for( INDEX iBase=0; iBase+3<ctVtx; iBase+=4) {
++      pidxStage[k++] = iBase+0; pidxStage[k++] = iBase+1; pidxStage[k++] = iBase+2;
++      pidxStage[k++] = iBase+2; pidxStage[k++] = iBase+3; pidxStage[k++] = iBase+0;
++    }
++  }
++  GSPGPU_FlushDataCache( pidxStage, sizeof(INDEX_T) * ctIdx);
++
++  // emit state + uniforms, then submit
++  CTR_EmitState();
++  CTR_UploadMatrices();
++  C3D_BufInfo *pBuf = C3D_GetBufInfo();
++  BufInfo_Init( pBuf);
++  BufInfo_Add( pBuf, pvStage, sizeof(CTRVtx), 3, 0x210);
++  C3D_DrawElements( GPU_TRIANGLES, ctIdx, C3D_UNSIGNED_SHORT, pidxStage);
++}
++
++
++/* ------------------------------------------------------------------ */
++/* textures                                                            */
++/*                                                                     */
++/* Build 3 simplification (documented in the design doc): EVERY engine */
++/* format is stored as GPU_RGBA8. The TS format codes are private to  */
++/* this backend, the pix-ratio functions consistently report 4, and   */
++/* one conversion path serves all textures. A format-fidelity pass    */
++/* (RGB565 / RGBA5551 / LA8) is a later memory optimisation.          */
++/* ------------------------------------------------------------------ */
++
++// our own _tpCurrent (the OGL one is file-static to its textures TU)
++static CTexParams *_tpCurrentCTR = NULL;
++static BOOL CTR_bNPOTWarned = FALSE;
++
++// Morton (Z-order) index within an 8x8 tile
++static unsigned CTR_MortonIndex( unsigned x, unsigned y)
++{
++  return ((x & 1) << 0) | ((y & 1) << 1) | ((x & 2) << 1)
++       | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
++}
++
++// swizzle one linear level (pixStageW x pixStageH RGBA8, both multiples
++// of 8) into PICA tiled layout; slDst is citro3d's authoritative level
++// size and bounds the tile count
++static void CTR_SwizzleLevel( UBYTE *pubDst, size_t slDst, const UBYTE *pubSrcLin,
++                              PIX pixStageW, PIX pixStageH)
++{
++  const size_t slTile = 64*4;   // 8x8 RGBA8
++  memset( pubDst, 0, slDst);
++  const size_t ctTiles = slDst / slTile;
++  const PIX ctTilesX = pixStageW/8;
++  for( size_t t=0; t<ctTiles; t++) {
++    const PIX tx = (PIX)(t % ctTilesX);
++    const PIX ty = (PIX)(t / ctTilesX);
++    if( ty >= pixStageH/8) break;
++    UBYTE *pubTile = pubDst + t*slTile;
++    for( INDEX y=0; y<8; y++) {
++      for( INDEX x=0; x<8; x++) {
++        memcpy( pubTile + CTR_MortonIndex(x, y)*4,
++                pubSrcLin + ((ty*8+y)*pixStageW + (tx*8+x))*4, 4);
++      }
++    }
++  }
++}
++
++static CTRTexObj *CTR_FindTex( ULONG ulName)
++{
++  if( ulName==0) return NULL;
++  for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
++    if( CTR_aTex[i].ulName==ulName) return &CTR_aTex[i];
++  }
++  return NULL;
++}
++
++static CTRTexObj *CTR_CreateTexEntry( ULONG ulName)
++{
++  for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
++    if( CTR_aTex[i].ulName==0) {
++      memset( &CTR_aTex[i], 0, sizeof(CTRTexObj));
++      CTR_aTex[i].ulName = ulName;
++      return &CTR_aTex[i];
++    }
++  }
++  return NULL;
++}
++
++static void ctr_GenerateTexture( ULONG &ulTexObject)
++{
++  if( ulTexObject!=0 && CTR_FindTex(ulTexObject)!=NULL) return;
++  CTRTexObj *ptx = CTR_CreateTexEntry( CTR_ulNextTexName);
++  if( ptx==NULL) { ulTexObject = 0; return; }
++  ulTexObject = CTR_ulNextTexName++;
++}
++
++static void ctr_DeleteTexture( ULONG &ulTexObject)
++{
++  CTRTexObj *ptx = CTR_FindTex( ulTexObject);
++  if( ptx==NULL) return;
++  if( ptx->bAllocated) {
++    C3D_TexDelete( &ptx->tex);
++    ptx->bAllocated = FALSE;
++  }
++  for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) {
++    if( CTR_apBoundTex[iUnit]==ptx) CTR_apBoundTex[iUnit] = NULL;
++  }
++  ptx->ulName = 0;
++}
++
++// number of mip levels to allocate/upload: citro3d's own rule -- the
++// chain stops when the smaller axis would drop below the 8px tile size
++static INDEX CTR_LevelCount( PIX pixPW, PIX pixPH, BOOL bSingleMipmap)
++{
++  if( bSingleMipmap) return 1;
++  return Max( (INDEX)(C3D_TexCalcMaxLevel( pixPW, pixPH) + 1), (INDEX)1);
++}
++
++// pulTexture is the PIXEL DATA pointer (packed RGBA32 + mip chain);
++// the destination texture is the one bound by the gfxSetTexture call
++// that always precedes an upload (CTextureData::SetAsCurrent flow) --
++// exactly how the OGL backend's glTexImage2D targets the bound texture.
++void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ulFormat, BOOL bNoDiscard)
++{
++  (void)bNoDiscard;   // full re-upload always
++  if( pulTexture==NULL || pixWidth<=0 || pixHeight<=0) return;
++
++  CTRTexObj *ptx = CTR_apBoundTex[GFX_iActiveTexUnit];
++  if( ptx==NULL) {
++    // upload with nothing bound: nowhere to put the pixels (the OGL
++    // backend would upload into texture 0, i.e. nowhere, too)
++    return;
++  }
++
++  // pad non-power-of-two dims up (edge-clamped); SE textures are POT in
++  // practice, this is a safety net
++  PIX pixPW = 1; while( pixPW<pixWidth)  pixPW *= 2;
++  PIX pixPH = 1; while( pixPH<pixHeight) pixPH *= 2;
++  if( (pixPW!=pixWidth || pixPH!=pixHeight) && !CTR_bNPOTWarned) {
++    CTR_bNPOTWarned = TRUE;
++    CPrintF( TRANS("SAM3DS CTR: NPOT texture %dx%d padded to %dx%d\n"),
++             pixWidth, pixHeight, pixPW, pixPH);
++  }
++
++  const BOOL bSingle = (_tpCurrentCTR!=NULL) ? _tpCurrentCTR->tp_bSingleMipmap
++                                              : _tpGlobal[GFX_iActiveTexUnit].tp_bSingleMipmap;
++  const INDEX ctLevels = CTR_LevelCount( pixPW, pixPH, bSingle);
++
++  // (re)allocate the C3D texture if shape changed
++  if( ptx->bAllocated && (ptx->pixAllocW!=pixPW || ptx->pixAllocH!=pixPH || ptx->iLevels!=ctLevels)) {
++    C3D_TexDelete( &ptx->tex);
++    ptx->bAllocated = FALSE;
++  }
++  if( !ptx->bAllocated) {
++    C3D_TexInitParams prm = { (u16)pixPW, (u16)pixPH, (u8)(ctLevels-1), GPU_RGBA8, GPU_TEX_2D, false };
++    if( !C3D_TexInitWithParams( &ptx->tex, NULL, prm)) {
++      CPrintF( TRANS("SAM3DS CTR: C3D_TexInit %dx%d x%d levels failed\n"), pixPW, pixPH, ctLevels);
++      return;
++    }
++    ptx->bAllocated = TRUE;
++    ptx->pixAllocW = pixPW;
++    ptx->pixAllocH = pixPH;
++    ptx->iLevels = ctLevels;
++    // sane defaults until the first bind applies real params
++    C3D_TexSetFilter( &ptx->tex, GPU_LINEAR, GPU_LINEAR);
++    C3D_TexSetWrap( &ptx->tex, GPU_REPEAT, GPU_REPEAT);
++  }
++  ptx->pixW = pixWidth;
++  ptx->pixH = pixHeight;
++  ptx->ulFormat = ulFormat;
++
++  // walk the engine's mip chain in the source buffer and upload ours.
++  // Source pixels are ULONGs whose memory bytes are R,G,B,A; PICA
++  // GPU_RGBA8 texels are A,B,G,R in memory (3dbrew) -- see the design
++  // doc for the byte-order note and the one-line flip if hardware
++  // disagrees.
++  const ULONG *pulLevel = pulTexture;
++
++  for( INDEX iLevel=0; iLevel<ctLevels; iLevel++) {
++    const PIX pixSW = Max( (PIX)1, (PIX)(pixWidth  >> iLevel));   // source dims
++    const PIX pixSH = Max( (PIX)1, (PIX)(pixHeight >> iLevel));
++    const PIX pixLW = Max( (PIX)8, (PIX)(pixPW >> iLevel));       // staging dims (tile-padded)
++    const PIX pixLH = Max( (PIX)8, (PIX)(pixPH >> iLevel));
++    // convert to a linear padded RGBA8 buffer (edge-clamped)
++    UBYTE *pubLin = (UBYTE*)malloc( (size_t)pixLW * pixLH * 4);
++    if( pubLin==NULL) return;
++    const UBYTE *pubSrcB = (const UBYTE*)pulLevel;
++    for( PIX y=0; y<pixLH; y++) {
++      const PIX sy = Min( y, pixSH-1);
++      for( PIX x=0; x<pixLW; x++) {
++        const PIX sx = Min( x, pixSW-1);
++        const UBYTE *pubPx = pubSrcB + ((size_t)sy*pixSW + sx)*4;
++        UBYTE *pubDst = pubLin + ((size_t)y*pixLW + x)*4;
++        pubDst[0] = pubPx[3];   // A
++        pubDst[1] = pubPx[2];   // B
++        pubDst[2] = pubPx[1];   // G
++        pubDst[3] = pubPx[0];   // R
++      }
++    }
++    // swizzle + upload via citro3d (never write texture memory directly)
++    const size_t slLevel = C3D_TexCalcLevelSize( ptx->tex.size, iLevel);
++    UBYTE *pubStage = (UBYTE*)malloc( slLevel ? slLevel : 1);
++    if( pubStage==NULL) { free( pubLin); return; }
++    CTR_SwizzleLevel( pubStage, slLevel, pubLin, pixLW, pixLH);
++    free( pubLin);
++    C3D_TexLoadImage( &ptx->tex, pubStage, GPU_TEXFACE_2D, iLevel);
++    free( pubStage);
++    // advance to the next engine mip level
++    pulLevel += (size_t)pixSW * pixSH;
++  }
++  C3D_TexFlush( &ptx->tex);
++}
++
++// apply changed texture params to the texture bound on the active unit
++// (mirrors MimicTexParams_OGL: tpLocal is the texture's persistent
++// params, mutated toward _tpGlobal)
++void MimicTexParams_CTR( CTexParams &tpLocal)
++{
++  CTRTexObj *ptx = CTR_apBoundTex[GFX_iActiveTexUnit];
++
++  // filtering (sourced from _tpGlobal[0], as in the OGL backend)
++  if( tpLocal.tp_iFilter != _tpGlobal[0].tp_iFilter) {
++    if( ptx!=NULL && ptx->bAllocated) {
++      const INDEX iFilter = _tpGlobal[0].tp_iFilter;
++      INDEX iMag = iFilter/100;          // 0=same as min, 1=nearest, 2=linear
++      INDEX iMin = (iFilter/10) % 10;    // 1=nearest, 2=linear
++      INDEX iMip = iFilter % 10;         // 0=none, 1=nearest, 2=linear
++      if( iMag==0) iMag = iMin;
++      if( tpLocal.tp_bSingleMipmap) iMip = 0;
++      C3D_TexSetFilter( &ptx->tex,
++                        iMag==1 ? GPU_NEAREST : GPU_LINEAR,
++                        iMin==1 ? GPU_NEAREST : GPU_LINEAR);
++      C3D_TexSetFilterMipmap( &ptx->tex, iMip==2 ? GPU_LINEAR : GPU_NEAREST);
++    }
++    tpLocal.tp_iFilter = _tpGlobal[0].tp_iFilter;
++  }
++
++  // anisotropy: no hardware support; track only
++  if( tpLocal.tp_iAnisotropy != _tpGlobal[0].tp_iAnisotropy) {
++    tpLocal.tp_iAnisotropy = _tpGlobal[0].tp_iAnisotropy;
++  }
++
++  // wrapping (sourced from _tpGlobal[unit], as in the OGL backend)
++  if( tpLocal.tp_eWrapU!=_tpGlobal[GFX_iActiveTexUnit].tp_eWrapU
++   || tpLocal.tp_eWrapV!=_tpGlobal[GFX_iActiveTexUnit].tp_eWrapV) {
++    if( ptx!=NULL && ptx->bAllocated) {
++      C3D_TexSetWrap( &ptx->tex,
++        _tpGlobal[GFX_iActiveTexUnit].tp_eWrapU==GFX_REPEAT ? GPU_REPEAT : GPU_CLAMP_TO_EDGE,
++        _tpGlobal[GFX_iActiveTexUnit].tp_eWrapV==GFX_REPEAT ? GPU_REPEAT : GPU_CLAMP_TO_EDGE);
++    }
++    tpLocal.tp_eWrapU = _tpGlobal[GFX_iActiveTexUnit].tp_eWrapU;
++    tpLocal.tp_eWrapV = _tpGlobal[GFX_iActiveTexUnit].tp_eWrapV;
++  }
++
++  if( ptx!=NULL && ptx->bAllocated) C3D_TexSetLodBias( &ptx->tex, CTR_fLODBias);
++
++  _tpCurrentCTR = &tpLocal;
++}
++
++// dispatcher seam for gfxSetTexture (Gfx_wrapper.cpp)
++void CTR_SetTexture( ULONG ulTexObject, CTexParams &tpLocal)
++{
++  CTR_apBoundTex[GFX_iActiveTexUnit] = CTR_FindTex( ulTexObject);
++  MimicTexParams_CTR( tpLocal);
++}
++
++void CTR_SetLODBias( FLOAT fBias)
++{
++  CTR_fLODBias = fBias;
++  CTRTexObj *ptx = CTR_apBoundTex[GFX_iActiveTexUnit];
++  if( ptx!=NULL && ptx->bAllocated) C3D_TexSetLodBias( &ptx->tex, fBias);
++}
++
++INDEX GetTexturePixRatio_CTR( ULONG ulTextureObject)
++{
++  return (CTR_FindTex(ulTextureObject)!=NULL) ? 4 : 0;
++}
++
++INDEX GetFormatPixRatio_CTR( ULONG ulTextureFormat)
++{
++  switch( ulTextureFormat) {
++    case CTR_TF_RGBA8: case CTR_TF_RGB8: case CTR_TF_RGB5:
++    case CTR_TF_RGBA4: case CTR_TF_RGB5A1: case CTR_TF_LA8: case CTR_TF_L8:
++      return 4;   // everything is stored RGBA8 in Build 3
++    default:
++      return 1;
++  }
++}
++
++SLONG GetTextureSize_CTR( ULONG ulTexObject)
++{
++  CTRTexObj *ptx = CTR_FindTex( ulTexObject);
++  if( ptx==NULL) return 0;
++  return ptx->pixW * ptx->pixH * 4;   // level-0 bytes (dispatcher adds mips)
++}
++
++void CTR_ShutdownBackend(void)
++{
++  for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
++    if( CTR_aTex[i].ulName!=0 && CTR_aTex[i].bAllocated) {
++      C3D_TexDelete( &CTR_aTex[i].tex);
++    }
++    CTR_aTex[i].ulName = 0;
++    CTR_aTex[i].bAllocated = FALSE;
++  }
++  for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) CTR_apBoundTex[iUnit] = NULL;
++  if( CTR_pubStage!=NULL) {
++    linearFree( CTR_pubStage);
++    CTR_pubStage = NULL;
++    CTR_slStageSize = 0;
++    CTR_slStageOff = 0;
++  }
++  _tpCurrentCTR = NULL;
++}
++
++#endif // PLATFORM_3DS
+diff --git a/Sources/Engine/Graphics/Texture.cpp b/Sources/Engine/Graphics/Texture.cpp
+index 514f252..0c5618f 100644
+--- a/Sources/Engine/Graphics/Texture.cpp
++++ b/Sources/Engine/Graphics/Texture.cpp
+@@ -22,6 +22,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include <Engine/Base/Console.h>
+ #include <Engine/Math/Functions.h>
+ #include <Engine/Graphics/GfxLibrary.h>
++#ifdef PLATFORM_3DS
++#include <Engine/Graphics/Gfx_CTR.h>   // SAM3DS: CTR_TF_* format codes
++#endif
+ #include <Engine/Graphics/ImageInfo.h>
+ #include <Engine/Graphics/TextureEffects.h>
+ 
+@@ -65,6 +68,19 @@ extern void DetermineSupportedTextureFormats( GfxAPIType eAPI)
+     TS.ts_tfLA8    = GL_LUMINANCE8_ALPHA8;
+     TS.ts_tfL8     = GL_LUMINANCE8;
+   }
++#ifdef PLATFORM_3DS
++  if( eAPI==GAT_CTR) {
++    // SAM3DS: private format codes of the citro3d backend (Gfx_CTR.h);
++    // the backend stores everything as GPU_RGBA8 in Build 3.
++    TS.ts_tfRGB8   = CTR_TF_RGB8;
++    TS.ts_tfRGBA8  = CTR_TF_RGBA8;
++    TS.ts_tfRGB5   = CTR_TF_RGB5;
++    TS.ts_tfRGBA4  = CTR_TF_RGBA4;
++    TS.ts_tfRGB5A1 = CTR_TF_RGB5A1;
++    TS.ts_tfLA8    = CTR_TF_LA8;
++    TS.ts_tfL8     = CTR_TF_L8;
++  }
++#endif // PLATFORM_3DS
+ #ifdef SE1_D3D
+   if( eAPI==GAT_D3D) {
+     extern D3DFORMAT FindClosestFormat_D3D(D3DFORMAT d3df);
+diff --git a/Sources/Engine/Graphics/sam_vshader.v.pica b/Sources/Engine/Graphics/sam_vshader.v.pica
+new file mode 100644
+index 0000000..b6e681a
+--- /dev/null
++++ b/Sources/Engine/Graphics/sam_vshader.v.pica
+@@ -0,0 +1,64 @@
++; sam_vshader.v.pica -- Serious Sam New 3DS (GAT_CTR) vertex shader.
++;
++; The ONE vertex shader of the citro3d backend. The CPU side composes the
++; full GL-style MVP (projection x view) and folds it into PICA200
++; conventions before upload (framebuffer tilt + depth-range remap; see
++; Gfx_wrapper_CTR.cpp), so here it is a straight dp4 chain. The texture
++; matrix is separate because it applies to texcoords, not positions;
++; projective sets (s,t,r,q) get their w-divide here, per-vertex (the
++; classic approximation -- PICA texcoord0w hardware divide is a later
++; refinement; the menu path uses plain 2-float texcoords with w=1, where
++; the divide is exact).
++;
++; Inputs (must match the AttrInfo loaders in Gfx_CTR.cpp):
++;   v0 = position (float3, w implied 1)
++;   v1 = texcoord (float4; 2-float sets are expanded to (s,t,0,1) on CPU)
++;   v2 = colour   (float4; byte colours are expanded to floats on CPU)
++; All fragment-side work is PICA TEV (modulate / replace / 2x scale).
++
++; Uniforms
++.fvec mvp[4], texmtx[4]
++
++; Constants
++.constf sam_const(0.0, 1.0, 0.0, 0.0)
++.alias  zeros sam_const.xxxx
++.alias  ones  sam_const.yyyy
++
++; Outputs
++.out outpos position
++.out outtc0 texcoord0
++.out outclr color
++
++; Inputs
++.alias inpos v0
++.alias intex v1
++.alias inclr v2
++
++.proc main
++	; r0 = (inpos.xyz, 1.0)
++	mov r0.xyz, inpos
++	mov r0.w,   ones
++
++	; outpos = mvp * r0
++	dp4 outpos.x, mvp[0], r0
++	dp4 outpos.y, mvp[1], r0
++	dp4 outpos.z, mvp[2], r0
++	dp4 outpos.w, mvp[3], r0
++
++	; r1 = texmtx * intex
++	dp4 r1.x, texmtx[0], intex
++	dp4 r1.y, texmtx[1], intex
++	dp4 r1.z, texmtx[2], intex
++	dp4 r1.w, texmtx[3], intex
++
++	; projective divide (exact when w==1, i.e. all non-projective sets)
++	rcp r2.x, r1.w
++	mul outtc0.x, r1.x, r2.x
++	mul outtc0.y, r1.y, r2.x
++	mov outtc0.z, zeros
++	mov outtc0.w, ones
++
++	mov outclr, inclr
++
++	end
++.end
+diff --git a/Sources/Engine/Graphics/sam_vshader_data.h b/Sources/Engine/Graphics/sam_vshader_data.h
+new file mode 100644
+index 0000000..f5f2849
+--- /dev/null
++++ b/Sources/Engine/Graphics/sam_vshader_data.h
+@@ -0,0 +1,37 @@
++// sam_vshader_data.h -- compiled PICA vertex shader for the GAT_CTR backend.
++// GENERATED from sam_vshader.v.pica by picasso (devkitPro). Do not edit by
++// hand; regenerate with:
++//   picasso -o sam_vshader.shbin sam_vshader.v.pica
++// and re-embed the .shbin bytes below (uniform fvec locations: mvp=0, texmtx=4).
++#pragma once
++static const unsigned char sam_vshader_shbin[] = {
++  0x44, 0x56, 0x4c, 0x42, 0x01, 0x00, 0x00, 0x00, 0xc8, 0x00, 0x00, 0x00,
++  0x44, 0x56, 0x4c, 0x50, 0x00, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00,
++  0x11, 0x00, 0x00, 0x00, 0x6c, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00,
++  0xbc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x01, 0xf0, 0x07, 0x4e,
++  0x02, 0x08, 0x02, 0x08, 0x03, 0x18, 0x02, 0x08, 0x04, 0x28, 0x02, 0x08,
++  0x05, 0x38, 0x02, 0x08, 0x82, 0x40, 0x22, 0x0a, 0x83, 0x50, 0x22, 0x0a,
++  0x84, 0x60, 0x22, 0x0a, 0x85, 0x70, 0x22, 0x0a, 0x06, 0x10, 0x41, 0x3a,
++  0x02, 0x19, 0x21, 0x20, 0x07, 0x19, 0x21, 0x20, 0x08, 0xf0, 0x27, 0x4c,
++  0x01, 0xf0, 0x27, 0x4c, 0x09, 0x20, 0x40, 0x4c, 0x00, 0x00, 0x00, 0x88,
++  0x6e, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa1, 0x0a, 0x00, 0x00,
++  0x00, 0x00, 0x00, 0x00, 0x68, 0xc3, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
++  0x64, 0xc3, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x62, 0xc3, 0x06, 0x00,
++  0x00, 0x00, 0x00, 0x00, 0x61, 0xc3, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
++  0xe8, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa4, 0x0a, 0x00, 0x00,
++  0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++  0x6f, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x56, 0x4c, 0x45,
++  0x02, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00,
++  0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
++  0x01, 0x00, 0x00, 0x00, 0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++  0x54, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x6c, 0x00, 0x00, 0x00,
++  0x02, 0x00, 0x00, 0x00, 0x7c, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00,
++  0x02, 0x00, 0x5f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00,
++  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++  0x0f, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x0f, 0x00, 0x00, 0x00,
++  0x02, 0x00, 0x02, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++  0x10, 0x00, 0x13, 0x00, 0x04, 0x00, 0x00, 0x00, 0x14, 0x00, 0x17, 0x00,
++  0x6d, 0x76, 0x70, 0x00, 0x74, 0x65, 0x78, 0x6d, 0x74, 0x78, 0x00, 0x00,
++};
++static const unsigned int sam_vshader_shbin_size = sizeof(sam_vshader_shbin);
+diff --git a/Sources/Engine/Math/FixInt.h b/Sources/Engine/Math/FixInt.h
+index fff5fe3..4653de5 100644
+--- a/Sources/Engine/Math/FixInt.h
++++ b/Sources/Engine/Math/FixInt.h
+@@ -48,6 +48,15 @@ public:
+   inline FixInt<iInt, iFrac>(UBYTE ub) : slHolder((SLONG)(ub<<iFrac)) {};
+   //inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
+   //inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
++#ifdef PLATFORM_3DS
++  // SAM3DS: the two constructors above are commented out upstream because
++  // on most platforms SLONG/ULONG are int/unsigned int and they would
++  // duplicate. Under devkitARM/newlib SLONG is long, so plain int has NO
++  // exact constructor and int->FixInt conversion is ambiguous; enable
++  // them here, where int is a genuinely distinct type.
++  inline FixInt<iInt, iFrac>(signed int si)   : slHolder((SLONG)(si<<iFrac)) {};
++  inline FixInt<iInt, iFrac>(unsigned int ui) : slHolder((SLONG)(ui<<iFrac)) {};
++#endif
+   /* Constructor from float. */
+   inline FixInt<iInt, iFrac>(float f)  : slHolder((SLONG)(f*(1L<<iFrac))) {};
+   inline FixInt<iInt, iFrac>(double f) : slHolder((SLONG)(f*(1L<<iFrac))) {};
+diff --git a/Sources/Engine/Math/Functions.h b/Sources/Engine/Math/Functions.h
+index c3d5338..54475f2 100755
+--- a/Sources/Engine/Math/Functions.h
++++ b/Sources/Engine/Math/Functions.h
+@@ -36,16 +36,19 @@ inline Type Abs( const Type x)
+   return ( x>=Type(0) ? x : -x );
+ }
+ 
+-template<class Type>
+-inline Type Max( const Type a, const Type b)
++// SAM3DS: second argument is an independent type for the same reason as
++// the Clamp templates below — mixed int32_t/long vs int literal calls
++// (e.g. Max(PIX, 0)) fail deduction where int32_t is spelled "long".
++template<class Type, class OtherType>
++inline Type Max( const Type a, const OtherType b)
+ {
+-  return ( a<b ? b : a );
++  return ( a<(Type)b ? (Type)b : a );
+ }
+ 
+-template<class Type>
+-inline Type Min( const Type a, const Type b)
++template<class Type, class OtherType>
++inline Type Min( const Type a, const OtherType b)
+ {
+-  return ( a>b ? b : a );
++  return ( a>(Type)b ? (Type)b : a );
+ }
+ 
+ // linear interpolation
+@@ -75,22 +78,28 @@ inline void Swap( Type &a, Type &b)
+   Type t=a; a=b;  b=t;
+ } 
+ 
+-template<class Type>
+-inline Type ClampUp( const Type x, const Type uplimit)
++// SAM3DS: limit type(s) are independent template parameters. The original
++// single-type form required value and limit to deduce to the exact same
++// type, which breaks where int32_t is spelled "long" (newlib/devkitARM):
++// SLONG/INDEX/PIX values are then `long` while literals are `int`, and
++// deduction fails. Casting the limit to the value type preserves the
++// original semantics for all existing same-type calls.
++template<class Type, class LimitType>
++inline Type ClampUp( const Type x, const LimitType uplimit)
+ {
+-  return ( x<=uplimit ? x : uplimit );
++  return ( x<=(Type)uplimit ? x : (Type)uplimit );
+ }
+ 
+-template<class Type>
+-inline Type ClampDn( const Type x, const Type dnlimit)
++template<class Type, class LimitType>
++inline Type ClampDn( const Type x, const LimitType dnlimit)
+ {
+-  return ( x>=dnlimit ? x : dnlimit );
++  return ( x>=(Type)dnlimit ? x : (Type)dnlimit );
+ }
+ 
+-template<class Type>
+-inline Type Clamp( const Type x, const Type dnlimit, const Type uplimit)
++template<class Type, class DnLimitType, class UpLimitType>
++inline Type Clamp( const Type x, const DnLimitType dnlimit, const UpLimitType uplimit)
+ {
+-  return ( x>=dnlimit ? (x<=uplimit ? x : uplimit): dnlimit );
++  return ( x>=(Type)dnlimit ? (x<=(Type)uplimit ? x : (Type)uplimit): (Type)dnlimit );
+ }
+ 
+ /* 
+diff --git a/Sources/Engine/Network/CommunicationInterface.cpp b/Sources/Engine/Network/CommunicationInterface.cpp
+index 14d5fbf..a54aeee 100644
+--- a/Sources/Engine/Network/CommunicationInterface.cpp
++++ b/Sources/Engine/Network/CommunicationInterface.cpp
+@@ -124,7 +124,11 @@ static struct ErrorCode ErrorCodes[] = {
+   ERRORCODE(EAFNOSUPPORT      , "EAFNOSUPPORT"),
+   ERRORCODE(EADDRNOTAVAIL     , "EADDRNOTAVAIL"),
+   ERRORCODE(ETIMEDOUT         , "ETIMEDOUT"),
++  // SAM3DS: ESOCKTNOSUPPORT is not exposed by the 3DS/newlib errno profile
++  // in use; guard it like the ENOSR/ENOPKG entries below.
++  #ifdef ESOCKTNOSUPPORT
+   ERRORCODE(ESOCKTNOSUPPORT   , "ESOCKTNOSUPPORT"),
++  #endif
+   ERRORCODE(ENAMETOOLONG      , "ENAMETOOLONG"),
+   ERRORCODE(ENOTDIR           , "ENOTDIR"),
+   ERRORCODE(ELOOP             , "ELOOP"),
+diff --git a/Sources/Engine/Templates/BSP.cpp b/Sources/Engine/Templates/BSP.cpp
+index ee781d3..3c76f26 100755
+--- a/Sources/Engine/Templates/BSP.cpp
++++ b/Sources/Engine/Templates/BSP.cpp
+@@ -530,7 +530,12 @@ int BSPNode<double, 3>::TestSphere_hack(const FLOAT *params) const
+ {
+   const BSPNode<double, 3> *node, *next;
+ 
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
++  // SAM3DS: guard was plain __arm__ — these blocks are NEON/VFPv3 asm from the
++  // Vita port (pinned q/d16+ registers, NEON instructions). ARM11 MPCore has
++  // VFPv2 only (d0-d15, no NEON, no q registers), so on 3DS the portable C
++  // #else paths (and plain C loops for the register-preload blocks) are used.
++  // RenderModel_View.cpp already guards its NEON the same way.
+   register double params_q8 __asm__("q8");
+   __asm__ __volatile__ (
+     "vld1.64   {d16,d17},  [%[prm], :64]\n"
+@@ -542,7 +547,7 @@ int BSPNode<double, 3>::TestSphere_hack(const FLOAT *params) const
+   node = this;
+   for (;;)
+   {
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+     register double vec_q0 __asm__("q0");
+     register double vec_d2 __asm__("d2");
+     __asm__ __volatile__ (
+@@ -564,7 +569,7 @@ int BSPNode<double, 3>::TestSphere_hack(const FLOAT *params) const
+       ASSERT(node->bn_bnlLocation == BNL_BRANCH);
+       // test the sphere against the split plane
+       //double tCenterDistance = node->PointDistance(vSphereCenter);
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+       register double dist_d3 __asm__("d3") = node->pl_distance;
+ 
+       __asm__ __volatile__ (
+@@ -642,7 +647,7 @@ FLOAT BSPNode<double, 3>::TestSphere(const Vector<double, 3> &vSphereCenter, dou
+ {
+   float params[6] __attribute__((aligned(8)));
+ 
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+   register double radius __asm__("d3") = tSphereRadius;
+   __asm__ __volatile__ (
+     "vld1.64   {d0,d1,d2}, [%[vec], :64]\n"
+@@ -679,7 +684,7 @@ int BSPNode<float, 3>::TestSphere_hack(const FLOAT *params) const
+ {
+   const BSPNode<float, 3> *node = this;
+ 
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+   register double params_q8 __asm__("q8");
+   register double radius_d18 __asm__("d18");
+   register double cdist_d6 __asm__("d6");
+@@ -713,7 +718,7 @@ int BSPNode<float, 3>::TestSphere_hack(const FLOAT *params) const
+       ASSERT(node->bn_bnlLocation == BNL_BRANCH);
+       // test the sphere against the split plane
+       //float tCenterDistance = node->PointDistance(vSphereCenter);
+-#ifdef __arm__
++#if defined(__arm__) && (defined(__ARM_NEON__) || defined(__ARM_NEON))
+       int gt_radius, lt_nradius;
+       __asm__ __volatile__ (
+         "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
+diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
+new file mode 100644
+index 0000000..41ba4f1
+--- /dev/null
++++ b/Sources/SeriousSam/BootMark3DS.cpp
+@@ -0,0 +1,15 @@
++#include <Engine/Base/SDL/BootMark3DS.h>
++#ifdef PLATFORM_3DS
++__attribute__((constructor(101)))
++static void Sam3dsBootMarkCtor(void) {
++  // Build 3 banner: the first line of boot.log names the build (the
++  // file is appended across runs, so the banner also separates runs).
++  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
++  if (f != NULL) {
++    fprintf(f, "SAM3DS BUILD 3 (GAT_CTR citro3d renderer)\n");
++    fflush(f);
++    fclose(f);
++  }
++  SAM3DS_BOOTMARK("C0-ctor");
++}
++#endif
+diff --git a/Sources/SeriousSam/GLSettings.cpp b/Sources/SeriousSam/GLSettings.cpp
+index 535ef9d..05e003f 100644
+--- a/Sources/SeriousSam/GLSettings.cpp
++++ b/Sources/SeriousSam/GLSettings.cpp
+@@ -119,6 +119,14 @@ CSettingsEntry *GetGLSettings( const CTString &strRenderer)
+ extern void ApplyGLSettings(BOOL bForce)
+ {
+   CPrintF( TRANS("\nAutomatic 3D-board preferences adjustment...\n"));
++#ifdef PLATFORM_3DS
++  if (_pGfx->gl_eCurrentAPI==GAT_NONE) {
++    // gl_gaAPI[GAT_NONE] would index gl_gaAPI[-1]; there is no adapter
++    // to match preferences against under the null backend.
++    CPrintF(TRANSV("  (skipped: GAT_NONE null GFX backend)\n"));
++    return;
++  }
++#endif
+   CDisplayAdapter &da = _pGfx->gl_gaAPI[_pGfx->gl_eCurrentAPI].ga_adaAdapter[_pGfx->gl_iCurrentAdapter];
+   CPrintF( TRANS("Detected: %s - %s - %s\n"), (const char *) da.da_strVendor, (const char *) da.da_strRenderer, (const char *) da.da_strVersion);
+ 
+diff --git a/Sources/SeriousSam/MainWindow.cpp b/Sources/SeriousSam/MainWindow.cpp
+index 78b7ce6..4c3f2fb 100644
+--- a/Sources/SeriousSam/MainWindow.cpp
++++ b/Sources/SeriousSam/MainWindow.cpp
+@@ -245,7 +245,13 @@ void OpenMainWindowNormal( PIX pixSizeI, PIX pixSizeJ)
+ 
+ #else
+   SDL_snprintf( achWindowTitle, sizeof (achWindowTitle), TRANS("Serious Sam (Window %dx%d)"), pixSizeI, pixSizeJ);
++#ifdef PLATFORM_3DS
++  // SDL n3ds has no GL_CreateContext: SDL_WINDOW_OPENGL makes
++  // SDL_CreateWindow return NULL. The null GFX backend needs no GL flag.
++  _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, 0);
++#else
+   _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_OPENGL);
++#endif
+   if( _hwndMain==NULL) FatalError(TRANS("Cannot open main window!"));
+   SE_UpdateWindowHandle( _hwndMain);
+   _pixLastSizeI = pixSizeI;
+@@ -282,7 +288,11 @@ void OpenMainWindowFullScreen( PIX pixSizeI, PIX pixSizeJ)
+ 
+ #else
+   SDL_snprintf( achWindowTitle, sizeof (achWindowTitle), TRANS("Serious Sam (FullScreen %dx%d)"), pixSizeI, pixSizeJ);
++#ifdef PLATFORM_3DS
++  _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_FULLSCREEN);
++#else
+   _hwndMain = SDL_CreateWindow(achWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pixSizeI, pixSizeJ, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
++#endif
+   if( _hwndMain==NULL) FatalError(TRANS("Cannot open main window!"));
+   SE_UpdateWindowHandle( _hwndMain);
+   _pixLastSizeI = pixSizeI;
+diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
+index 35cf583..03df3bb 100755
+--- a/Sources/SeriousSam/SeriousSam.cpp
++++ b/Sources/SeriousSam/SeriousSam.cpp
+@@ -28,10 +28,21 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
+ extern "C" unsigned int _newlib_heap_size_user = 256 * 1024 * 1024;
+ #endif
+ 
++#ifdef PLATFORM_3DS
++#include <unistd.h>  // chdir()
++#endif
++
++#ifdef PLATFORM_3DS
++#include <Engine/Base/SDL/BootMark3DS.h>  // patch 07: boot markers
++#endif
++
+ // !!! FIXME: rcg01082002 Do something with these.
+ #ifdef PLATFORM_UNIX
+   #include <Engine/Base/SDL/SDLEvents.h>
+-  #if !defined(PLATFORM_MACOSX) && !defined(PLATFORM_FREEBSD) && !defined(PLATFORM_PSVITA)
++  // SAM3DS: PLATFORM_3DS added to this exclusion — newlib has no <mntent.h>
++  // (glibc mount-table API) and nothing in this file uses it. Compile-level
++  // only; no startup logic touched (Lane 1 note for the startup lane).
++  #if !defined(PLATFORM_MACOSX) && !defined(PLATFORM_FREEBSD) && !defined(PLATFORM_PSVITA) && !defined(PLATFORM_3DS)
+     #include <mntent.h>
+   #endif
+ #endif
+@@ -77,11 +88,20 @@ FLOAT sam_fPlayerOffset = 0.0f;
+ 
+ // display mode settings
+ INDEX sam_bFullScreenActive = TRUE;
++#ifdef PLATFORM_3DS
++INDEX sam_iScreenSizeI = 400;  // n3ds top screen width
++INDEX sam_iScreenSizeJ = 240;  // n3ds top screen height
++#else
+ INDEX sam_iScreenSizeI = 640;  // current size of the window
+ INDEX sam_iScreenSizeJ = 480;  // current size of the window
++#endif
+ INDEX sam_iDisplayDepth  = 0;  // 0==default, 1==16bit, 2==32bit
+-INDEX sam_iDisplayAdapter = 0; 
++INDEX sam_iDisplayAdapter = 0;
++#ifdef PLATFORM_3DS
++INDEX sam_iGfxAPI = -1;        // -1==GAT_NONE (null GFX backend; SDL n3ds has no OpenGL)
++#else
+ INDEX sam_iGfxAPI = 0;         // 0==OpenGL
++#endif
+ INDEX sam_bFirstStarted = TRUE;
+ FLOAT sam_tmDisplayModeReport = 5.0f;
+ INDEX sam_bShowAllLevels = FALSE;
+@@ -103,7 +123,11 @@ INDEX sam_iVideoSetup = 1;  // 0==speed, 1==normal, 2==quality, 3==custom
+ // automatic adjustment of audio quality
+ BOOL sam_bAutoAdjustAudio = TRUE;
+ 
++#ifdef PLATFORM_3DS
++INDEX sam_bAutoPlayDemos = FALSE;  // patch 08/F4: a safe boot never depends on the user-placed ini
++#else
+ INDEX sam_bAutoPlayDemos = TRUE;
++#endif
+ static INDEX _bInAutoPlayLoop = TRUE;
+ 
+ // menu calling
+@@ -421,10 +445,19 @@ void RunBrowser(const char *strUrl)
+ #endif
+ }
+ 
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
++
++// raw joystick index of the START button (always translated, even
++// outside menus, so it can toggle the menu / leave the quit screen)
+ #ifdef PLATFORM_PSVITA
++#define JOYBTN_START 11
++#else
++#define JOYBTN_START 3   // libctru KEY_START bit position
++#endif
+ 
+ static WPARAM JoyButtonToMenuKey(const WPARAM wKey)
+ {
++#ifdef PLATFORM_PSVITA
+   static const WPARAM _awJoyMap[] = {
+     /*  0 TRIANGLE */ SDLK_BACKSPACE,
+     /*  1 CIRCLE   */ SDLK_ESCAPE,
+@@ -439,6 +472,22 @@ static WPARAM JoyButtonToMenuKey(const WPARAM wKey)
+     /* 10 SELECT   */ SDLK_F1,
+     /* 11 START    */ SDLK_ESCAPE,
+   };
++#else  // PLATFORM_3DS: index == libctru HID bit position (SDL n3ds joystick driver)
++  static const WPARAM _awJoyMap[] = {
++    /*  0 A        */ SDLK_RETURN,
++    /*  1 B        */ SDLK_ESCAPE,
++    /*  2 SELECT   */ SDLK_F1,
++    /*  3 START    */ SDLK_ESCAPE,
++    /*  4 D-RIGHT  */ SDLK_RIGHT,
++    /*  5 D-LEFT   */ SDLK_LEFT,
++    /*  6 D-UP     */ SDLK_UP,
++    /*  7 D-DOWN   */ SDLK_DOWN,
++    /*  8 R        */ SDLK_F24,
++    /*  9 L        */ SDLK_F23,
++    /* 10 X        */ SDLK_BACKSPACE,
++    /* 11 Y        */ SDLK_UNKNOWN,
++  };
++#endif
+ 
+   if( wKey < ARRAYCOUNT(_awJoyMap) )
+     return _awJoyMap[wKey];
+@@ -459,7 +508,7 @@ static void JoyMenuEvent(MSG& msg)
+   // if this is a joystick message, translate it to keyboard message if controlling GUI, or if it translates to ESC
+   if (msg.message == WM_JOYBUTTONDOWN || msg.message == WM_JOYBUTTONUP) {
+     const WPARAM wTranslated = JoyButtonToMenuKey(msg.wParam);
+-    if (bMenuActive || bComputerOn || msg.wParam == 11 || (_pGame && _pGame->gm_csConsoleState!=CS_OFF)) {
++    if (bMenuActive || bComputerOn || msg.wParam == JOYBTN_START || (_pGame && _pGame->gm_csConsoleState!=CS_OFF)) {
+       // in normal menus enter is enter, but in the computer it acts as left mouse
+       if (bComputerOn && wTranslated == VK_RETURN) {
+         msg.message = (msg.message == WM_JOYBUTTONDOWN) ? WM_LBUTTONDOWN : WM_LBUTTONUP;
+@@ -551,6 +600,7 @@ static void atexit_sdlquit(void) { static bool firsttime = true; if (firsttime)
+ 
+ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+ {
++  SAM3DS_BOOTMARK("M4-init");
+ #ifdef PLATFORM_PSVITA
+   constexpr int iVglMemFfp = 512 * 1024;
+   constexpr int iVglMemThresh = 12 * 1024 * 1024;
+@@ -571,12 +621,39 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+   vglInitExtended( iVglMemFfp, 960, 544, iVglMemThresh, SCE_GXM_MULTISAMPLE_NONE );
+ #endif
+ 
++#ifdef PLATFORM_3DS
++  // Engine root is sdmc:/sam3ds/data/ (see the PLATFORM_3DS branch in
++  // Engine/Base/Unix/UnixFileSystem.cpp). chdir there as insurance for
++  // raw relative opens that bypass the stream layer (splash.bmp, ...).
++  chdir("sdmc:/sam3ds/data");
++  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
++  // i.e. sdmc:/sam3ds/build3.log with the 3DS user dir.
++  _strLogFile = "build3";
++#endif
++
+ #ifdef PLATFORM_UNIX
++#ifdef PLATFORM_3DS
++  // patch 08/F2: split the subsystem inits so the patch 07 markers
++  // bracket VIDEO and AUDIO separately. Behaviour-preserving: same
++  // subsystems, same order, same failure semantics per subsystem.
++  if (SDL_Init(0) == -1)
++    FatalError("SDL_Init(0) failed. Reason: [%s].", SDL_GetError());
++  if (SDL_InitSubSystem(SDL_INIT_VIDEO) == -1)
++    FatalError("SDL_InitSubSystem(VIDEO) failed. Reason: [%s].", SDL_GetError());
++  SAM3DS_BOOTMARK("M5a-video");
++  if (SDL_InitSubSystem(SDL_INIT_AUDIO) == -1)
++    FatalError("SDL_InitSubSystem(AUDIO) failed. Reason: [%s].", SDL_GetError());
++  SAM3DS_BOOTMARK("M5b-audio");
++  atexit(atexit_sdlquit);
++  SDL_Init(SDL_INIT_JOYSTICK);  // don't care if this fails.
++  SAM3DS_BOOTMARK("M5c-joy");
++#else
+   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) == -1)
+     FatalError("SDL_Init(VIDEO|AUDIO) failed. Reason: [%s].", SDL_GetError());
+   atexit(atexit_sdlquit);
+   SDL_Init(SDL_INIT_JOYSTICK);  // don't care if this fails.
+ #endif
++#endif
+ 
+ #ifdef PLATFORM_PANDORA
+   // enable Cortex A8 RunFast
+@@ -603,6 +680,7 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+   ParseCommandLine(strCmdLine);
+ 
+   // initialize engine
++  SAM3DS_BOOTMARK("M6-seinit");
+   SE_InitEngine(argv0, sam_strGameName);
+ 
+ 
+@@ -1026,7 +1104,7 @@ void QuitScreenLoop(void)
+       if(msg.message==WM_LBUTTONDOWN||
+          msg.message==WM_RBUTTONDOWN||
+          msg.message==WM_KEYDOWN
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+          ||msg.message==WM_JOYBUTTONDOWN
+ #endif
+         ) {
+@@ -1045,6 +1123,7 @@ void QuitScreenLoop(void)
+ 
+ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
+ {
++  SAM3DS_BOOTMARK("M3-submain");
+   (void)hPrevInstance;
+ 
+   if( !Init( hInstance, nCmdShow, lpCmdLine )) return FALSE;
+@@ -1062,7 +1141,7 @@ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int
+     // while there are any messages in the message queue
+     MSG msg;
+     while( PeekMessage( &msg, NULL, 0, 0, PM_REMOVE)) {
+-#ifdef PLATFORM_PSVITA
++#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
+       // snoop through joystick events and use them to control the menus, if any are up
+       JoyMenuEvent(msg);
+ #endif
+@@ -1521,6 +1600,7 @@ void CheckBrowser(void)
+ int CommonMainline( HINSTANCE hInstance, HINSTANCE hPrevInstance,
+ 			LPSTR lpCmdLine, int nCmdShow)
+ {
++  SAM3DS_BOOTMARK("M2-common");
+   int iResult;
+   CTSTREAM_BEGIN {
+     iResult = SubMain(hInstance, hPrevInstance, lpCmdLine, nCmdShow);
+@@ -1622,6 +1702,7 @@ static inline void warn_profiling(void)
+ 
+ int main(int argc, char **argv)
+ {
++  SAM3DS_BOOTMARK("M1-main");
+   #ifdef BETAEXPIRE
+     // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
+     check_beta();
+@@ -1632,10 +1713,27 @@ int main(int argc, char **argv)
+     warn_profiling();
+   #endif
+ 
++#ifdef PLATFORM_3DS
++  // patch 08/F1: a CIA launch hands main() argc==0, argv==NULL
++  // (libctru only fabricates argv for argument-carrying .3dsx
++  // launches). Build 1 died on the stock line below: dumps 17/18
++  // fault at SDL_main+0x10, `ldr r2, [r1]` with r1==NULL and
++  // argc==0 -- argv[0] dereferenced a NULL argv before anything
++  // else ran (see phase1/symbolication-build1.md).
++  if (argc>0 && argv!=NULL && argv[0]!=NULL) {
++    argv0 = argv[0];
++  } else {
++    argv0 = (char *) "ssam";
++  }
++#else
+   argv0 = argv[0];
++#endif
+ 
+   CTString cmdLine;
+   for (int i = 1; i < argc; i++) {
++#ifdef PLATFORM_3DS
++    if (argv==NULL || argv[i]==NULL) continue;  // patch 08/F1: never feed CTString a NULL
++#endif
+     cmdLine += " \"";
+     cmdLine += argv[i];
+     cmdLine += "\"";
+@@ -1678,13 +1776,23 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+     if( eGfxAPI==GAT_D3D) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
+ #endif // SE1_D3D
+     bSuccess = _pGfx->SetDisplayMode( eGfxAPI, iAdapter, pixSizeI, pixSizeJ, eColorDepth);
++#ifdef PLATFORM_3DS
++    // stock code opens the window only for GAT_OGL/GAT_D3D; with GAT_NONE
++    // _hwndMain would stay NULL and CreateWindowCanvas(NULL) reads garbage.
++    if( bSuccess && (eGfxAPI==GAT_OGL || eGfxAPI==GAT_NONE)) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
++#else
+     if( bSuccess && eGfxAPI==GAT_OGL) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
++#endif
+   } else {
+ #ifdef SE1_D3D
+     if( eGfxAPI==GAT_D3D) OpenMainWindowNormal( pixSizeI, pixSizeJ);
+ #endif // SE1_D3D
+     bSuccess = _pGfx->ResetDisplayMode( eGfxAPI);
++#ifdef PLATFORM_3DS
++    if( bSuccess && (eGfxAPI==GAT_OGL || eGfxAPI==GAT_NONE)) OpenMainWindowNormal( pixSizeI, pixSizeJ);
++#else
+     if( bSuccess && eGfxAPI==GAT_OGL) OpenMainWindowNormal( pixSizeI, pixSizeJ);
++#endif
+ #ifdef SE1_D3D
+     if( bSuccess && eGfxAPI==GAT_D3D) ResetMainWindowNormal();
+ #endif // SE1_D3D
+@@ -1728,7 +1836,13 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+     _pGame->EnableLoadingHook(pdp);
+ 
+     // if the mode is not working, or is not accelerated
++#ifdef PLATFORM_3DS
++    // GAT_NONE never sets GLF_HASACCELERATION (it has no driver); on 3DS
++    // the null backend is the intended mode, not a failure.
++    if( !bSuccess || (eGfxAPI!=GAT_NONE && !_pGfx->IsCurrentModeAccelerated()))
++#else
+     if( !bSuccess || !_pGfx->IsCurrentModeAccelerated())
++#endif
+     { // report error
+       CPrintF( TRANS("This mode does not support hardware acceleration.\n"));
+       // destroy canvas if existing
+@@ -1767,6 +1881,9 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+ // list of possible display modes for recovery 
+ const INDEX aDefaultModes[][3] =
+ { // color, API, adapter
++#ifdef PLATFORM_3DS
++  { DD_DEFAULT, GAT_NONE, 0},  // 3DS: the null backend IS the primary mode
++#endif
+   { DD_DEFAULT, GAT_OGL, 0},
+   { DD_16BIT,   GAT_OGL, 0},
+   { DD_16BIT,   GAT_OGL, 1}, // 3dfx Voodoo2
+@@ -1782,6 +1899,19 @@ const INDEX ctDefaultModes = ARRAYCOUNT(aDefaultModes);
+ void StartNewMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI, PIX pixSizeJ,
+                    enum DisplayDepth eColorDepth, BOOL bFullScreenMode)
+ {
++#ifdef PLATFORM_3DS
++  // SAM3DS (Phase 2): the null backend was Phase 1 scaffolding. A request
++  // for GAT_NONE -- the compiled-in default, and the value baked into
++  // PersistentSymbols.ini files written by Builds 1/2 -- is upgraded to
++  // the citro3d renderer here, so every caller (boot, menu, mode
++  // changes) lands on GAT_CTR. The recovery loop below still has its
++  // GAT_NONE row as a fallback if the CTR mode-set ever fails.
++  if( eGfxAPI==GAT_NONE) {
++    eGfxAPI = GAT_CTR;
++    CPrintF( TRANS("SAM3DS: GAT_NONE requested; upgrading to GAT_CTR (citro3d renderer)\n"));
++  }
++#endif // PLATFORM_3DS
++
+   CPrintF( TRANS("\n* START NEW DISPLAY MODE ...\n"));
+ 
+   // try to set the mode
