@@ -462,3 +462,54 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   if it still dies in the loop, the marker index will likely move
   again (more evidence the sprayer writes during the loop itself).
 - Awaiting Nate's hardware verdict on Build 13.
+- Build 13 verdict (Nate's run, dump 28): FREEGUARD fired 25
+  times (log cap; skip unconditional -- protection never
+  disarmed) and the load survived #141, reaching the 1024
+  marker before dying at entity #1145 (proven: index slots
+  0x479, uid slot 1590 = #1145's en_ulID; a Trigger, prop[21]
+  m_strMessage, empty DTRS -- third identical detection
+  point). Death: _free_r+0x88 backward consolidation through
+  prev_size=0x13, fd/bk sprayed 0x11000000/0x12000000, write
+  fault FAR 0x1100000C. The header (size field 0x14) passed
+  the guard because the guard masked ~7 (legal-looking 16)
+  while _free_r masks ~1 (20, not 8-aligned), flag bit 2
+  (NON_MAIN_ARENA, set in 0x14) was untested, and prev_size
+  was never examined. Catches were NOT uniform: 24 via
+  operator>> (CTString.cpp:320), 1 via CTString::operator+;
+  size fields span zeroes, ASCII 'aaa' runs, 0xffffff-tailed
+  words, bit patterns; several freed pointers in 0x100
+  strides. Analysis: crash-analysis-build13.md (Lane A-verify
+  independently re-derived the trace, zero refutations, and
+  found realloc() via GrowMemory/ResizeMemory -- CTString
+  .cpp:91/:560, Stream.cpp:1202 -- as an unguarded in-path
+  evasion). Lane B: build14/lane-b-pattern-hunt.md.
+- Build 14 (patch 20): FREEGUARD v3 (Sam3DSHeaderInsane --
+  size judged as _free_r sees it: bit-0 mask, 8-aligned,
+  [16,256MB], break-bounded; flag bits 1+2 both clear;
+  prev_size legality when PREV_INUSE clear; prevsize printed;
+  cap 64; every skip counted, total in the state-done line).
+  Allocation registry over the whole Load_t window
+  (Sam3DSRegWindow in WorldIO Load_t): AllocMemory tags
+  (field-as-written, requested size, caller) in a static
+  65536-entry side table; FreeMemory cross-checks -- a
+  changed size field is proof of an after-allocation
+  overwrite (REGSIZE line names both fields + both callers,
+  free skipped); misses fall back to header checks (REGMISS
+  counted). REGROW: ResizeMemory never hands realloc() an
+  insane/mismatched block -- fresh buffer + registered
+  payload copy + leak + log. REGWINDOW close prints
+  live/peak/hit/miss/mismatch/regrow/overflow. Markers
+  rebranded B13 -> B14 (39 B14 strings in the ELF, zero
+  B13/build13); banner "SAM3DS BUILD 14 (freeguard v3 +
+  alloc registry + state markers/32)", engine log
+  build14.log. ELF preserved as phase2/runs/ssam-tfe-BUILD14
+  .elf. Packaged: builds/sam3ds-BUILD14-178.cia (CTR-P-SAM15,
+  UniqueId 0x53A0F, title 0x00040000053A0F00 verified
+  in-file x5, Build 13 title absent) + .3dsx. Test card:
+  builds/test-card-build14.md. NOTE: the cumulative
+  phase2/fgs-working-tree.patch was NOT regenerated for
+  Build 14 -- the engine tree's git checkout failed an
+  execution-risk check, and no git commands were run in it;
+  regeneration is pending Nate's approval. The Build 14
+  source changes are fully described by patch 20.
+- Awaiting Nate's hardware verdict on Build 14.
