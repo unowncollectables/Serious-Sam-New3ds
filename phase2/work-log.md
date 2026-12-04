@@ -133,3 +133,54 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
     NCCH region, SAM5 absent) + .3dsx (4,633,996 B). Test card:
     builds/test-card-build5.md.
 - Awaiting Nate's hardware verdict on Build 5.
+- **BUILD 6 EXECUTED** (Dec 3, 2026) — Build 5 verdict analysis +
+  pairing/menu-gate fix (phase2/crash-analysis-build5.md, patch spec
+  phase2/patches/12-build6.md):
+  - Build 5 did NOT crash — the B5 discipline converted the
+    queue-guard death into a pure presentation defect, and the log
+    (3,856 stale-frame lines, gxsub 1–3, ZERO endframe lines, zero
+    budget resets) pinned it: **CTR_EndFrame never runs**. Root
+    cause, source-verified end to end: StartNewMode upgrades
+    GAT_NONE → GAT_CTR *before* TryToSetDisplayMode, whose
+    PLATFORM_3DS window-reopen only fired for GAT_OGL/GAT_NONE —
+    so after CloseMainWindow() the SDL window was never reopened,
+    _hwndMain stayed NULL, the canvas viewport's vp_hWnd was NULL,
+    and CViewPort::SwapBuffers() early-returned every frame. Frames
+    presented only via the next begin's stale-end, one frame late,
+    splittable mid-draw — Nate's flicker. Retrospectively this is
+    also the Builds 3/4 queue-fill mechanism.
+  - **Menu gate, also root-caused**: the bMenuForced → StartMenus()
+    check lives inside SubMain's PeekMessage pump; the SDL shim
+    returns only for real input events and the 3DS generates none
+    spontaneously, so the menu never started at boot. The Build 5
+    log changes character exactly once (line ~2568: single
+    mode-info text draw → repeating ~21-draw menu burst, gxsub
+    2 → 3 as FillZBuffer joins) — the moment Nate's first D-pad
+    press pumped a message and the gate fired. Input was never
+    broken; the menu was up and navigating from that press, drawn
+    untextured through the broken pairing.
+  - **Finding 3 (open, instrumented)**: zero texture uploads in
+    Builds 4 AND 5 despite text/menu geometry submitting. Static
+    analysis exonerated the bind/generate registry, the dispatch
+    branches and probing; Build 6 carries capped markers at
+    texgen / bind-unresolved / upload-dropped so the next log
+    names the break.
+  - Fix (patch 12): GAT_CTR added to both TryToSetDisplayMode
+    window-reopen conditions + a canvas handle log line; a
+    PLATFORM_3DS per-frame evaluation of the stock bMenuForced
+    gate after the pump in SubMain (stock condition, stock
+    StartMenus — no state skipped); one-shot swap-skip log in
+    CGfxLibrary::SwapBuffers; texture-chain markers; B5 strings
+    rebranded B6; B5 self-heal + GX budget + svcBreak capture kept
+    as a safety net that should never fire. Identity: banner
+    "SAM3DS BUILD 6 (window reopen + per-frame menu gate)",
+    engine log build6.log, Console.cpp first line corrected to
+    Build 6 (it still said Build 4 — a Build 5 identity miss).
+    All B6 strings + CTR_EndFrame verified in the compiled ELF
+    (12,387,408 B; preserved as phase2/runs/ssam-tfe-BUILD6.elf).
+  - Packaged: builds/sam3ds-BUILD6-178.cia (CTR-P-SAM7, UniqueId
+    0x53A07, title 0x00040000053A0700) + .3dsx. Test card:
+    builds/test-card-build6.md — key questions: menu at boot
+    WITHOUT touching controls? text legible or blocks? DOWN
+    navigation with the flicker gone?
+- Awaiting Nate's hardware verdict on Build 6.
