@@ -151,7 +151,7 @@ index b275985..27dfc7e 100755
      if(NOT VITA)
          set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
 diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
-index ee6e516..9e5beb2 100644
+index ee6e516..e626440 100644
 --- a/Sources/Engine/Base/Console.cpp
 +++ b/Sources/Engine/Base/Console.cpp
 @@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
@@ -160,7 +160,7 @@ index ee6e516..9e5beb2 100644
  
 +#ifdef PLATFORM_3DS
 +  // print the build banner as line 1 of the log (house style)
-+  CPrintF("Serious Sam 3DS Build 2\n");
++  CPrintF("Serious Sam 3DS Build 4\n");
 +#else
    // print one dummy line on start
    CPrintF("\n");
@@ -186,10 +186,10 @@ index b8bda82..cd67ac6 100644
  
 diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
 new file mode 100644
-index 0000000..4ae8791
+index 0000000..a6f68db
 --- /dev/null
 +++ b/Sources/Engine/Base/SDL/BootMark3DS.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,31 @@
 +/* SAM3DS Build 2 boot markers: one line per startup segment, appended
 + * to sdmc:/sam3ds/boot.log, open-write-fflush-close per call so a hard
 + * crash loses at most the in-flight marker. The LAST marker present
@@ -206,8 +206,19 @@ index 0000000..4ae8791
 +  fclose(f);
 +}
 +#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
++/* Build 4 death capture (patch 09): append one line to the engine log
++ * (sdmc:/sam3ds/build4.log) with the boot markers' dependency-free
++ * open-append-flush-close discipline, so an abort/assert/terminate
++ * leaves its reason in the log instead of dying mute on the discarded
++ * stderr. Implemented in SeriousSam/BootMark3DS.cpp. */
++void Sam3dsDeathLog(const char *strLine);
++/* Install the std::set_terminate hook (the __assert_func override is
++ * a strong symbol and needs no install). Call once, early. */
++void Sam3dsInstallDeathCapture(void);
++#define SAM3DS_INSTALL_DEATH_CAPTURE() Sam3dsInstallDeathCapture()
 +#else
 +#define SAM3DS_BOOTMARK(seg) ((void)0)
++#define SAM3DS_INSTALL_DEATH_CAPTURE() ((void)0)
 +#endif
 +#endif
 diff --git a/Sources/Engine/Base/SDL/SDLEvents.cpp b/Sources/Engine/Base/SDL/SDLEvents.cpp
@@ -763,10 +774,10 @@ index 68dd196..02f9336 100755
  
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.cpp b/Sources/Engine/Graphics/Gfx_CTR.cpp
 new file mode 100644
-index 0000000..5f8aeff
+index 0000000..94b95f7
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.cpp
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,285 @@
 +/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
 +/*
 + * Gfx_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
@@ -813,6 +824,7 @@ index 0000000..5f8aeff
 +BOOL              CTR_bC3DInit   = FALSE;
 +BOOL              CTR_bInFrame   = FALSE;
 +BOOL              CTR_bOwnsGfx   = FALSE;
++BOOL              CTR_bFirstFrame = TRUE;   // patch 10/F2 gate
 +
 +// transfer flags: match the gfxInitDefault() framebuffer (RGBA8).
 +#define CTR_DISPLAY_TRANSFER_FLAGS \
@@ -824,7 +836,23 @@ index 0000000..5f8aeff
 +void CTR_BeginFrame(void)
 +{
 +  if( !CTR_bC3DInit || CTR_bInFrame) return;
-+  C3D_FrameBegin( C3D_FRAME_SYNCDRAW);
++  if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
++    // Build 4 step-0 fix (dump 21 symbolication, crash-analysis-build3
++    // addendum): Build 3 died in gxCmdQueueAdd's full-queue svcBreak
++    // guard because the GX queue (32 entries) is only cleared inside
++    // C3D_FrameBegin -- and this function used to DISCARD its return
++    // value. If citro3d still believes a frame is open it returns
++    // FALSE, our CTR_bInFrame desyncs from citro3d's inFrame, the
++    // queue never clears, and submissions accumulate until the guard
++    // fires. Recover explicitly: force-end citro3d's frame and retry
++    // once; only claim a frame when citro3d agrees there is one.
++    CPrintF( TRANS("SAM3DS F1 beginframe-false: recovering via FrameEnd+retry\n"));
++    C3D_FrameEnd( 0);
++    if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
++      CPrintF( TRANS("SAM3DS F1 beginframe-false: retry failed, frame not opened\n"));
++      return;
++    }
++  }
 +  C3D_FrameDrawOn( CTR_pTarget);
 +  CTR_bInFrame = TRUE;
 +  // the previous frame's staged vertex data is submitted by now
@@ -840,6 +868,7 @@ index 0000000..5f8aeff
 +  if( !CTR_bInFrame) return;
 +  C3D_FrameEnd( 0);
 +  CTR_bInFrame = FALSE;
++  CTR_bFirstFrame = FALSE;   // patch 10/F2: first-frame syncs are done
 +}
 +
 +/* ---- hardware clears (CDrawPort CTR arms) ---------------------------- */
@@ -1036,10 +1065,10 @@ index 0000000..5f8aeff
 +#endif // PLATFORM_3DS
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.h b/Sources/Engine/Graphics/Gfx_CTR.h
 new file mode 100644
-index 0000000..c32504f
+index 0000000..6765f39
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,85 @@
 +/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
 +/*
 + * Gfx_CTR.h -- Serious Sam New 3DS: shared declarations for the citro3d
@@ -1091,6 +1120,7 @@ index 0000000..c32504f
 +extern int               CTR_iLocTexMtx;  // fvec location of "texmtx"
 +extern BOOL              CTR_bC3DInit;    // citro3d is up
 +extern BOOL              CTR_bInFrame;    // between FrameBegin/FrameEnd
++extern BOOL              CTR_bFirstFrame; // until the first CTR_EndFrame (patch 10/F2 gating)
 +extern BOOL              CTR_bOwnsGfx;    // we called gfxInitDefault()
 +
 +/* ---- frame / driver glue (Gfx_CTR.cpp) ------------------------------ */
@@ -1293,10 +1323,10 @@ index b9b3790..5fdd8e7 100755
    {
 diff --git a/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
 new file mode 100644
-index 0000000..438a0d6
+index 0000000..b7a47f1
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
-@@ -0,0 +1,937 @@
+@@ -0,0 +1,1002 @@
 +/*
 + * Gfx_wrapper_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
 + *
@@ -1936,7 +1966,23 @@ index 0000000..438a0d6
 +  C3D_BufInfo *pBuf = C3D_GetBufInfo();
 +  BufInfo_Init( pBuf);
 +  BufInfo_Add( pBuf, pvStage, sizeof(CTRVtx), 3, 0x210);
++
++  // patch 09 marker (first 8 draws only)
++  static INDEX ctF1Draws = 0;
++  if( ctF1Draws<8) {
++    ctF1Draws++;
++    CPrintF( TRANS("SAM3DS F1 draw vtx%d idx%d\n"), (int)ctVtx, (int)ctIdx);
++  }
 +  C3D_DrawElements( GPU_TRIANGLES, ctIdx, C3D_UNSIGNED_SHORT, pidxStage);
++
++  // patch 10/F2: serialise the first draw submission of the first
++  // frame (a GX queue invariant tripped by async overlap can then
++  // not hide inside the first frame's submission burst)
++  static BOOL bF2DrawSynced = FALSE;
++  if( CTR_bFirstFrame && !bF2DrawSynced) {
++    bF2DrawSynced = TRUE;
++    C3D_FrameSync();
++  }
 +}
 +
 +
@@ -2089,6 +2135,15 @@ index 0000000..438a0d6
 +  ptx->pixH = pixHeight;
 +  ptx->ulFormat = ulFormat;
 +
++  // patch 09 marker (first 8 uploads only): allocation succeeded and
++  // the level loop is about to run
++  static INDEX ctF1Uploads = 0;
++  if( ctF1Uploads<8) {
++    ctF1Uploads++;
++    CPrintF( TRANS("SAM3DS F1 upload %dx%d lv%d\n"),
++             (int)pixWidth, (int)pixHeight, (int)ctLevels);
++  }
++
 +  // walk the engine's mip chain in the source buffer and upload ours.
 +  // Source pixels are ULONGs whose memory bytes are R,G,B,A; PICA
 +  // GPU_RGBA8 texels are A,B,G,R in memory (3dbrew) -- see the design
@@ -2103,7 +2158,12 @@ index 0000000..438a0d6
 +    const PIX pixLH = Max( (PIX)8, (PIX)(pixPH >> iLevel));
 +    // convert to a linear padded RGBA8 buffer (edge-clamped)
 +    UBYTE *pubLin = (UBYTE*)malloc( (size_t)pixLW * pixLH * 4);
-+    if( pubLin==NULL) return;
++    if( pubLin==NULL) {
++      // patch 10/F1: never fail silently (was a bare return)
++      CPrintF( TRANS("SAM3DS CTR: upload linear malloc failed %dx%d level %d\n"),
++               (int)pixLW, (int)pixLH, (int)iLevel);
++      return;
++    }
 +    const UBYTE *pubSrcB = (const UBYTE*)pulLevel;
 +    for( PIX y=0; y<pixLH; y++) {
 +      const PIX sy = Min( y, pixSH-1);
@@ -2119,14 +2179,49 @@ index 0000000..438a0d6
 +    }
 +    // swizzle + upload via citro3d (never write texture memory directly)
 +    const size_t slLevel = C3D_TexCalcLevelSize( ptx->tex.size, iLevel);
-+    UBYTE *pubStage = (UBYTE*)malloc( slLevel ? slLevel : 1);
-+    if( pubStage==NULL) { free( pubLin); return; }
++    // patch 10/F1: cross-check citro3d's level size against the tiled
++    // size implied by our staging dims (pixLW/pixLH). On mismatch, log
++    // the numbers, keep level 0, and skip the rest of the chain -- a
++    // size disagreement here is how a swizzle stomp would be born.
++    const size_t slExpect = (size_t)(pixLW/8) * (pixLH/8) * 64 * 4;
++    if( slLevel != slExpect) {
++      CPrintF( TRANS("SAM3DS CTR: level size mismatch %dx%d level %d: citro3d %d vs staging %d -- level 0 only\n"),
++               (int)pixLW, (int)pixLH, (int)iLevel, (int)slLevel, (int)slExpect);
++      if( iLevel>0) { free( pubLin); break; }
++    }
++    // staging buffer with a 64-byte tail canary (patch 10/F1): a
++    // swizzle stomp becomes a named log line, not a later malloc abort
++    UBYTE *pubStage = (UBYTE*)malloc( (slLevel ? slLevel : 1) + 64);
++    if( pubStage==NULL) {
++      // patch 10/F1: never fail silently (was a bare return)
++      CPrintF( TRANS("SAM3DS CTR: upload staging malloc failed %dx%d level %d\n"),
++               (int)pixLW, (int)pixLH, (int)iLevel);
++      free( pubLin);
++      return;
++    }
++    memset( pubStage + slLevel, 0xA5, 64);
 +    CTR_SwizzleLevel( pubStage, slLevel, pubLin, pixLW, pixLH);
 +    free( pubLin);
++    BOOL bCanaryOK = TRUE;
++    for( INDEX iCanary=0; iCanary<64; iCanary++) {
++      if( pubStage[slLevel+iCanary] != 0xA5) { bCanaryOK = FALSE; break; }
++    }
++    if( !bCanaryOK) {
++      CPrintF( TRANS("SAM3DS CTR: swizzle canary stomped %dx%d level %d -- chain aborted\n"),
++               (int)pixLW, (int)pixLH, (int)iLevel);
++      free( pubStage);
++      break;   // do not upload from a stomped buffer
++    }
 +    C3D_TexLoadImage( &ptx->tex, pubStage, GPU_TEXFACE_2D, iLevel);
 +    free( pubStage);
 +    // advance to the next engine mip level
 +    pulLevel += (size_t)pixSW * pixSH;
++  }
++  // patch 10/F2: serialise the first upload batch of the first frame
++  static BOOL bF2UploadSynced = FALSE;
++  if( CTR_bFirstFrame && !bF2UploadSynced) {
++    bF2UploadSynced = TRUE;
++    C3D_FrameSync();
 +  }
 +  C3D_TexFlush( &ptx->tex);
 +}
@@ -2550,23 +2645,89 @@ index ee781d3..3c76f26 100755
          "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
 diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
 new file mode 100644
-index 0000000..41ba4f1
+index 0000000..bd4f91e
 --- /dev/null
 +++ b/Sources/SeriousSam/BootMark3DS.cpp
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,81 @@
 +#include <Engine/Base/SDL/BootMark3DS.h>
 +#ifdef PLATFORM_3DS
 +__attribute__((constructor(101)))
 +static void Sam3dsBootMarkCtor(void) {
-+  // Build 3 banner: the first line of boot.log names the build (the
++  // Build 4 banner: the first line of boot.log names the build (the
 +  // file is appended across runs, so the banner also separates runs).
 +  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
 +  if (f != NULL) {
-+    fprintf(f, "SAM3DS BUILD 3 (GAT_CTR citro3d renderer)\n");
++    fprintf(f, "SAM3DS BUILD 4 (GAT_CTR citro3d renderer + F1 markers)\n");
 +    fflush(f);
 +    fclose(f);
 +  }
 +  SAM3DS_BOOTMARK("C0-ctor");
++}
++
++/* ---- Build 4 death capture (patch 09) -------------------------------
++ * Build 3 died via svcBreak(USERBREAK_PANIC) with its reason printed
++ * to a stderr this CIA discards (crash-analysis-build3.md). These
++ * hooks write the reason into the engine log file BEFORE the stock
++ * abort path runs, so a death can no longer be silent. The writer is
++ * dependency-free (open-append-flush-close per line), exactly like
++ * the boot markers, and safe to call from assert/terminate context.
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <exception>
++
++void Sam3dsDeathLog(const char *strLine)
++{
++  FILE *f = fopen("sdmc:/sam3ds/build4.log", "a");
++  if (f == NULL) return;
++  fputs(strLine, f);
++  fflush(f);
++  fclose(f);
++}
++
++/* Strong override of newlib's __assert_func (a weak symbol there):
++ * name the assertion in build4.log, then take the stock abort path.
++ * Verified to win at link time via nm on the Build 4 ELF (see
++ * phase2/work-log.md); the fallback would be -Wl,--wrap=__assert_func. */
++extern "C" void __assert_func(const char *file, int line,
++                              const char *func, const char *failedexpr)
++{
++  char strBuf[512];
++  snprintf(strBuf, sizeof(strBuf), "SAM3DS ASSERT %s:%d %s: %s\n",
++           file ? file : "?", line, func ? func : "?",
++           failedexpr ? failedexpr : "?");
++  Sam3dsDeathLog(strBuf);
++  abort();
++}
++
++/* std::terminate hook: an uncaught exception (SE1 throws char* on
++ * asset failures) lands here. Rethrow inside the handler to name a
++ * char* throw specifically, then abort as terminate would. */
++static void Sam3dsTerminateHandler(void)
++{
++  const char *strWhat = NULL;
++  try {
++    throw;
++  } catch (char *strError) {
++    strWhat = strError;
++  } catch (...) {
++  }
++  char strBuf[512];
++  if (strWhat != NULL) {
++    snprintf(strBuf, sizeof(strBuf),
++             "SAM3DS TERMINATE uncaught char*: %s\n", strWhat);
++  } else {
++    snprintf(strBuf, sizeof(strBuf),
++             "SAM3DS TERMINATE (uncaught exception?)\n");
++  }
++  Sam3dsDeathLog(strBuf);
++  abort();
++}
++
++void Sam3dsInstallDeathCapture(void)
++{
++  std::set_terminate(Sam3dsTerminateHandler);
 +}
 +#endif
 diff --git a/Sources/SeriousSam/GLSettings.cpp b/Sources/SeriousSam/GLSettings.cpp
@@ -2619,7 +2780,7 @@ index 78b7ce6..4c3f2fb 100644
    SE_UpdateWindowHandle( _hwndMain);
    _pixLastSizeI = pixSizeI;
 diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
-index 35cf583..03df3bb 100755
+index 35cf583..9b760cb 100755
 --- a/Sources/SeriousSam/SeriousSam.cpp
 +++ b/Sources/SeriousSam/SeriousSam.cpp
 @@ -28,10 +28,21 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
@@ -2749,8 +2910,8 @@ index 35cf583..03df3bb 100755
 +  // raw relative opens that bypass the stream layer (splash.bmp, ...).
 +  chdir("sdmc:/sam3ds/data");
 +  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
-+  // i.e. sdmc:/sam3ds/build3.log with the 3DS user dir.
-+  _strLogFile = "build3";
++  // i.e. sdmc:/sam3ds/build4.log with the 3DS user dir.
++  _strLogFile = "build4";
 +#endif
 +
  #ifdef PLATFORM_UNIX
@@ -2787,7 +2948,105 @@ index 35cf583..03df3bb 100755
    SE_InitEngine(argv0, sam_strGameName);
  
  
-@@ -1026,7 +1104,7 @@ void QuitScreenLoop(void)
+@@ -775,6 +853,9 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
+   } else {
+     StartNextDemo();
+   }
++#ifdef PLATFORM_3DS
++  CPrintF("SAM3DS F1 init-return\n");   // patch 09 marker
++#endif
+   return TRUE;
+ }
+ 
+@@ -856,6 +937,16 @@ void PrintDisplayModeInfo(void)
+ // do the main game loop and render screen
+ void DoGame(void)
+ {
++#ifdef PLATFORM_3DS
++  // patch 09: first-frame markers. The last F1 marker in build4.log
++  // before a death names the call that died (Build 3 died mute).
++  static INDEX sam3ds_ctDoGameFrames = 0;
++  sam3ds_ctDoGameFrames++;
++  const BOOL sam3ds_bF1 = (sam3ds_ctDoGameFrames<=1);
++  const BOOL sam3ds_bF1Menu = (sam3ds_ctDoGameFrames<=3);
++  if( sam3ds_bF1) CPrintF("SAM3DS F1 dogame\n");
++  if( sam3ds_ctDoGameFrames==2) CPrintF("SAM3DS F1 frame2\n");
++#endif
+   #ifdef SINGLE_THREADED
+     _pTimer->HandleTimerHandlers();
+   #endif
+@@ -901,6 +992,9 @@ void DoGame(void)
+   // redraw the view
+   if( !IsIconic(_hwndMain) && pdp!=NULL && pdp->Lock())
+   {
++#ifdef PLATFORM_3DS
++    if( sam3ds_bF1) CPrintF("SAM3DS F1 lock\n");
++#endif
+     if( _gmRunningGameMode!=GM_NONE && !bMenuActive ) {
+       // handle pretouching of textures and shadowmaps
+       pdp->Unlock();
+@@ -916,19 +1010,50 @@ void DoGame(void)
+       dpScroller.Unlock();
+       pdp->Lock();
+     } else {
++#ifdef PLATFORM_3DS
++      if( sam3ds_bF1) CPrintF("SAM3DS F1 fill\n");
++#endif
+       pdp->Fill( _pGame->LCDGetColor(C_dGREEN|CT_OPAQUE, "bcg fill"));
+     }
+ 
+     // do menu
+     if( bMenuRendering) {
+       // clear z-buffer
++#ifdef PLATFORM_3DS
++      if( sam3ds_bF1) CPrintF("SAM3DS F1 fillz\n");
++#endif
+       pdp->FillZBuffer( ZBUF_BACK);
+       // remember if we should render menus next tick
++#ifdef PLATFORM_3DS
++      if( sam3ds_bF1Menu) CPrintF("SAM3DS F1 menu-in\n");
++      // patch 10/F3: a throwing menu frame degrades to the green Fill
++      // background instead of reaching std::terminate (SE1 throws
++      // char* on asset failures; DoGame has no other handler here)
++      try {
++        bMenuRendering = DoMenu(pdp);
++      } catch (char *strError) {
++        CPrintF("SAM3DS F1 DoMenu threw: %s\n", strError);
++        bMenuRendering = FALSE;
++      }
++      if( sam3ds_bF1Menu) CPrintF("SAM3DS F1 menu-out\n");
++#else
+       bMenuRendering = DoMenu(pdp);
++#endif
+     }
+ 
+     // print display mode info if needed
++#ifdef PLATFORM_3DS
++    if( sam3ds_bF1) CPrintF("SAM3DS F1 modeinfo\n");
++    // patch 10/F3: same throw guard as DoMenu above
++    try {
++      PrintDisplayModeInfo();
++    } catch (char *strError) {
++      CPrintF("SAM3DS F1 PrintDisplayModeInfo threw: %s\n", strError);
++    }
++    if( sam3ds_bF1) CPrintF("SAM3DS F1 console\n");
++#else
+     PrintDisplayModeInfo();
++#endif
+ 
+     // render console
+     _pGame->ConsoleRender(pdp);
+@@ -946,6 +1071,9 @@ void DoGame(void)
+       pdpNormal->Unlock();
+     }
+     // show
++#ifdef PLATFORM_3DS
++    if( sam3ds_bF1) CPrintF("SAM3DS F1 swap\n");
++#endif
+     pvpViewPort->SwapBuffers();
+   }
+ }
+@@ -1026,7 +1154,7 @@ void QuitScreenLoop(void)
        if(msg.message==WM_LBUTTONDOWN||
           msg.message==WM_RBUTTONDOWN||
           msg.message==WM_KEYDOWN
@@ -2796,7 +3055,7 @@ index 35cf583..03df3bb 100755
           ||msg.message==WM_JOYBUTTONDOWN
  #endif
          ) {
-@@ -1045,6 +1123,7 @@ void QuitScreenLoop(void)
+@@ -1045,6 +1173,7 @@ void QuitScreenLoop(void)
  
  int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
  {
@@ -2804,7 +3063,7 @@ index 35cf583..03df3bb 100755
    (void)hPrevInstance;
  
    if( !Init( hInstance, nCmdShow, lpCmdLine )) return FALSE;
-@@ -1062,7 +1141,7 @@ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int
+@@ -1062,7 +1191,7 @@ int SubMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int
      // while there are any messages in the message queue
      MSG msg;
      while( PeekMessage( &msg, NULL, 0, 0, PM_REMOVE)) {
@@ -2813,7 +3072,7 @@ index 35cf583..03df3bb 100755
        // snoop through joystick events and use them to control the menus, if any are up
        JoyMenuEvent(msg);
  #endif
-@@ -1521,6 +1600,7 @@ void CheckBrowser(void)
+@@ -1521,6 +1650,7 @@ void CheckBrowser(void)
  int CommonMainline( HINSTANCE hInstance, HINSTANCE hPrevInstance,
  			LPSTR lpCmdLine, int nCmdShow)
  {
@@ -2821,15 +3080,16 @@ index 35cf583..03df3bb 100755
    int iResult;
    CTSTREAM_BEGIN {
      iResult = SubMain(hInstance, hPrevInstance, lpCmdLine, nCmdShow);
-@@ -1622,6 +1702,7 @@ static inline void warn_profiling(void)
+@@ -1622,6 +1752,8 @@ static inline void warn_profiling(void)
  
  int main(int argc, char **argv)
  {
 +  SAM3DS_BOOTMARK("M1-main");
++  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build4.log
    #ifdef BETAEXPIRE
      // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
      check_beta();
-@@ -1632,10 +1713,27 @@ int main(int argc, char **argv)
+@@ -1632,10 +1764,27 @@ int main(int argc, char **argv)
      warn_profiling();
    #endif
  
@@ -2857,7 +3117,7 @@ index 35cf583..03df3bb 100755
      cmdLine += " \"";
      cmdLine += argv[i];
      cmdLine += "\"";
-@@ -1678,13 +1776,23 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+@@ -1678,13 +1827,23 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
      if( eGfxAPI==GAT_D3D) OpenMainWindowFullScreen( pixSizeI, pixSizeJ);
  #endif // SE1_D3D
      bSuccess = _pGfx->SetDisplayMode( eGfxAPI, iAdapter, pixSizeI, pixSizeJ, eColorDepth);
@@ -2881,7 +3141,7 @@ index 35cf583..03df3bb 100755
  #ifdef SE1_D3D
      if( bSuccess && eGfxAPI==GAT_D3D) ResetMainWindowNormal();
  #endif // SE1_D3D
-@@ -1728,7 +1836,13 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+@@ -1728,7 +1887,13 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
      _pGame->EnableLoadingHook(pdp);
  
      // if the mode is not working, or is not accelerated
@@ -2895,7 +3155,7 @@ index 35cf583..03df3bb 100755
      { // report error
        CPrintF( TRANS("This mode does not support hardware acceleration.\n"));
        // destroy canvas if existing
-@@ -1767,6 +1881,9 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
+@@ -1767,6 +1932,9 @@ BOOL TryToSetDisplayMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI,
  // list of possible display modes for recovery 
  const INDEX aDefaultModes[][3] =
  { // color, API, adapter
@@ -2905,7 +3165,7 @@ index 35cf583..03df3bb 100755
    { DD_DEFAULT, GAT_OGL, 0},
    { DD_16BIT,   GAT_OGL, 0},
    { DD_16BIT,   GAT_OGL, 1}, // 3dfx Voodoo2
-@@ -1782,6 +1899,19 @@ const INDEX ctDefaultModes = ARRAYCOUNT(aDefaultModes);
+@@ -1782,6 +1950,19 @@ const INDEX ctDefaultModes = ARRAYCOUNT(aDefaultModes);
  void StartNewMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI, PIX pixSizeJ,
                     enum DisplayDepth eColorDepth, BOOL bFullScreenMode)
  {

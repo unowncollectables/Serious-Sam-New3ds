@@ -47,4 +47,51 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   (menu visible? text legible? orientation? red/blue swap?) because the
   tilt sign, the RGBA8 texel order and the V-flip are the three
   conventions only hardware can settle; each is a one-line fix.
-- Awaiting Nate's hardware verdict.
+- Build 3 hardware verdict: CRASHED on the first menu frame
+  (crash_dump_00000021.dmp) — see hardware-build3-crash.md and
+  crash-analysis-build3.md (PC = libctru svcBreak, USERBREAK_PANIC).
+- **BUILD 4 EXECUTED** (Dec 3, 2026, on Nate's explicit approval) —
+  patches 09+10 per phase2/patches/09-10-build4.md, executed as
+  in-tree edits (the phase2 pattern: this log + the regenerated
+  cumulative fgs-working-tree.patch are the record):
+  - Step 0 symbolication (dump 21 vs the backed-up Build 3 ELF,
+    phase2/runs/ssam-tfe-BUILD3.elf): LR = **gxCmdQueueAdd,
+    gxqueue.c:66 — the full-queue guard** (citro3d queue maxEntries
+    = 32, reset only inside C3D_FrameBegin); caller chain
+    submitGxCommand ← GX_MemoryFill ← C3D_FrameBufClear ←
+    CDrawPort::Fill at DoGame+0xf0 (disasm-proven: the first
+    menu-frame Fill, right after pdp->Lock()). Ranked cause #1
+    confirmed in kind; the remaining stack words are data, not
+    frames. Full addendum appended to crash-analysis-build3.md.
+  - Step-0 fix (new patch-10 item **F0**): CTR_BeginFrame used to
+    discard C3D_FrameBegin's return value — on FALSE (citro3d still
+    in-frame) our CTR_bInFrame desynced from citro3d's inFrame, the
+    queue never got its per-frame clear, and submissions accumulated
+    to the guard. Now: log `SAM3DS F1 beginframe-false`, force
+    C3D_FrameEnd + one retry, and only claim a frame on success.
+  - Patch 09: F1 markers (init-return, dogame, lock, fill, fillz,
+    menu-in/out ×3 frames, modeinfo, console, swap, frame2 in
+    SeriousSam.cpp; upload/draw markers ×8 in Gfx_wrapper_CTR.cpp)
+    + death capture in BootMark3DS.cpp: strong `__assert_func`
+    override and a `std::set_terminate` hook (installed at M1) that
+    write `SAM3DS ASSERT file:line func: expr` / `SAM3DS TERMINATE
+    ...` into build4.log before aborting. **Verified in the ELF**:
+    __assert_func is a single T symbol whose disassembly is our
+    implementation (snprintf → Sam3dsDeathLog → abort) — the
+    override won, no --wrap fallback needed.
+  - Patch 10: F1 swizzle hardening (citro3d-vs-staging level-size
+    cross-check with level-0-only degradation, 64 B 0xA5 tail canary
+    verified post-swizzle, both malloc-failure exits now log), F2
+    first-frame C3D_FrameSync after the first upload batch and the
+    first draw (gated on CTR_bFirstFrame, cleared at CTR_EndFrame),
+    F3 try/catch(char*) around DoMenu + PrintDisplayModeInfo in
+    DoGame (logs the error, menu degrades to the Fill background).
+  - Identity: banner "SAM3DS BUILD 4 (GAT_CTR citro3d renderer +
+    F1 markers)", log line 1 "Serious Sam 3DS Build 4", engine log
+    build4.log. ELF 12,381,736 B, all F1/fix strings verified in
+    the binary. Packaged: builds/sam3ds-BUILD4-178.cia (2,778,048 B,
+    **CTR-P-SAM5, UniqueId 0x53A05, title ID 0x00040000053A0500
+    verified in-file** — BE in TMD region, LE + product code in
+    NCCH region, SAM4 ID absent) + .3dsx (4,632,888 B). Test card:
+    builds/test-card-build4.md.
+- Awaiting Nate's hardware verdict on Build 4.
