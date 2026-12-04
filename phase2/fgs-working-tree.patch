@@ -158,7 +158,7 @@ index b275985..8158866 100755
      if(NOT VITA)
          set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
 diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
-index ee6e516..055fae6 100644
+index ee6e516..24ab4d0 100644
 --- a/Sources/Engine/Base/Console.cpp
 +++ b/Sources/Engine/Base/Console.cpp
 @@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
@@ -167,7 +167,7 @@ index ee6e516..055fae6 100644
  
 +#ifdef PLATFORM_3DS
 +  // print the build banner as line 1 of the log (house style)
-+  CPrintF("Serious Sam 3DS Build 11\n");
++  CPrintF("Serious Sam 3DS Build 12\n");
 +#else
    // print one dummy line on start
    CPrintF("\n");
@@ -175,6 +175,68 @@ index ee6e516..055fae6 100644
  }
  
  // Get current console buffer.
+diff --git a/Sources/Engine/Base/Memory.cpp b/Sources/Engine/Base/Memory.cpp
+index 4d9e4fe..34a7499 100644
+--- a/Sources/Engine/Base/Memory.cpp
++++ b/Sources/Engine/Base/Memory.cpp
+@@ -19,6 +19,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include <Engine/Base/Translation.h>
+ 
+ #include <Engine/Base/ErrorReporting.h>
++#include <Engine/Base/Console.h>   // SAM3DS patch 18: CPrintF for the FreeMemory guard
+ 
+ /* rcg10282005  "new.h" is deprecated in newer C++ standards... --ryan. */
+ #ifdef _MSC_VER
+@@ -142,6 +143,49 @@ void FreeMemoryAligned( void *memory)
+ void FreeMemory( void *memory )
+ {
+   ASSERTMSG(memory!=NULL, "FreeMemory: NULL pointer input.");
++  if( memory==NULL) return;
++  // SAM3DS (patch 18, crash-analysis-build11.md): heap-chain guard.
++  // Build 11 died inside _free_r during CWorld::ReadState: the chunk
++  // being freed (a CTString buffer out of operator>>) carried a size
++  // field of 0x3C0000 and the following chunk header was garbage, so
++  // free() computed a wild next-chunk pointer (0x8EAE41E4) and faulted
++  // reading its size field. No audited path writes that garbage, so
++  // this guard converts any recurrence into a named log line instead
++  // of a silent Luma dump: validate the dlmalloc chunk header before
++  // handing the pointer to free(), and if it is insane, log it and
++  // SKIP the free (a bounded leak beats a dead heap chain). Checks:
++  // pointer inside the application memory window and 8-aligned
++  // (tested BEFORE any dereference), then the size field (flags in
++  // the low 3 bits): not mmapped (this toolchain's dlmalloc is
++  // sbrk-only), masked size in [16, 256MB], and the computed
++  // next-chunk address still inside the window -- Build 11's wild
++  // address fell outside it. A header that passes all of this can
++  // still be wrong in principle; the guard targets the observed
++  // failure class, and its log line names the first insane free with
++  // its caller.
++  {
++    const ULONG ulAddr = (ULONG)memory;
++    BOOL bInsane = (ulAddr < 0x08000000UL) || (ulAddr >= 0x20000000UL)
++                || ((ulAddr & 7UL) != 0);
++    ULONG ulSizeField = 0;
++    if( !bInsane) {
++      ulSizeField = ((const ULONG *)memory)[-1];
++      const ULONG ulSize = ulSizeField & ~7UL;
++      const ULONG ulNext = (ulAddr - 8) + ulSize;
++      bInsane = ((ulSizeField & 2UL) != 0)              // IS_MMAPPED
++             || (ulSize < 16) || (ulSize > 0x10000000UL)
++             || (ulNext < 0x08000000UL) || (ulNext >= 0x20000000UL);
++    }
++    if( bInsane) {
++      static INDEX ctB12FreeGuardLogged = 0;
++      if( ctB12FreeGuardLogged<10) {
++        ctB12FreeGuardLogged++;
++        CPrintF( "SAM3DS B12 FREEGUARD insane chunk mem=%p sizefield=0x%08x caller=%p -- free skipped\n",
++                 memory, (unsigned)ulSizeField, __builtin_return_address(0));
++      }
++      return;
++    }
++  }
+   free( (char *)memory);
+ }
+ 
 diff --git a/Sources/Engine/Base/ParsingSymbols.h b/Sources/Engine/Base/ParsingSymbols.h
 index b8bda82..cd67ac6 100644
 --- a/Sources/Engine/Base/ParsingSymbols.h
@@ -193,7 +255,7 @@ index b8bda82..cd67ac6 100644
  
 diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
 new file mode 100644
-index 0000000..8faa78c
+index 0000000..2599e6d
 --- /dev/null
 +++ b/Sources/Engine/Base/SDL/BootMark3DS.h
 @@ -0,0 +1,31 @@
@@ -214,7 +276,7 @@ index 0000000..8faa78c
 +}
 +#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
 +/* Build 4 death capture (patch 09): append one line to the engine log
-+ * (sdmc:/sam3ds/build11.log) with the boot markers' dependency-free
++ * (sdmc:/sam3ds/build12.log) with the boot markers' dependency-free
 + * open-append-flush-close discipline, so an abort/assert/terminate
 + * leaves its reason in the log instead of dying mute on the discarded
 + * stderr. Implemented in SeriousSam/BootMark3DS.cpp. */
@@ -642,7 +704,7 @@ index 01718eb..9c09b19 100755
  
    // some cvars cannot be altered in multiplayer mode!
 diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
-index 56c5baa..5b1fea2 100755
+index 56c5baa..10b4fc5 100755
 --- a/Sources/Engine/Graphics/GfxLibrary.cpp
 +++ b/Sources/Engine/Graphics/GfxLibrary.cpp
 @@ -16,6 +16,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -755,7 +817,7 @@ index 56c5baa..5b1fea2 100755
 +    static BOOL sam3ds_bSwapSkipLogged = FALSE;
 +    if( !sam3ds_bSwapSkipLogged) {
 +      sam3ds_bSwapSkipLogged = TRUE;
-+      CPrintF( TRANS("SAM3DS B11 swap skipped: pvp not the active viewport (no endframe)\n"));
++      CPrintF( TRANS("SAM3DS B12 swap skipped: pvp not the active viewport (no endframe)\n"));
 +    }
 +#endif
      return;
@@ -833,7 +895,7 @@ index 68dd196..02f9336 100755
  
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.cpp b/Sources/Engine/Graphics/Gfx_CTR.cpp
 new file mode 100644
-index 0000000..767762d
+index 0000000..3973a71
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.cpp
 @@ -0,0 +1,415 @@
@@ -953,10 +1015,10 @@ index 0000000..767762d
 +    // queue never clears, and submissions accumulate until the guard
 +    // fires. Recover explicitly: force-end citro3d's frame and retry
 +    // once; only claim a frame when citro3d agrees there is one.
-+    CPrintF( TRANS("SAM3DS B11 beginframe-false: recovering via FrameEnd+retry\n"));
++    CPrintF( TRANS("SAM3DS B12 beginframe-false: recovering via FrameEnd+retry\n"));
 +    C3D_FrameEnd( 0);
 +    if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
-+      CPrintF( TRANS("SAM3DS B11 beginframe-false: retry failed, frame not opened\n"));
++      CPrintF( TRANS("SAM3DS B12 beginframe-false: retry failed, frame not opened\n"));
 +      return FALSE;
 +    }
 +  }
@@ -1008,7 +1070,7 @@ index 0000000..767762d
 +{
 +  if( !CTR_bInFrame) return;
 +  if( CTR_ctGxSinceBegin < CTR_GX_BUDGET) return;
-+  CPrintF( TRANS("SAM3DS B11 gx-budget reset at %s (gxsub was %d)\n"),
++  CPrintF( TRANS("SAM3DS B12 gx-budget reset at %s (gxsub was %d)\n"),
 +           strSite, (int)CTR_ctGxSinceBegin);
 +  C3D_FrameEnd( 0);
 +  CTR_bInFrame = FALSE;
@@ -1040,7 +1102,7 @@ index 0000000..767762d
 +  // endframe in the menu -- DoMenu's two relocks -- and ZERO
 +  // stale-frame lines, which no longer exist as a code path).
 +  if( CTR_ctFramesEnded<=120) {
-+    CPrintF( TRANS("SAM3DS B11 endframe %d\n"), (int)CTR_ctFramesEnded);
++    CPrintF( TRANS("SAM3DS B12 endframe %d\n"), (int)CTR_ctFramesEnded);
 +  } else if( (CTR_ctFramesEnded % 300)==0) {
 +    CPrintF( TRANS("SAM3DS HB frame=%d gxsub=%d rebegins=%d\n"),
 +             (int)CTR_ctFramesEnded, (int)CTR_ctGxSinceBegin,
@@ -1537,10 +1599,10 @@ index b9b3790..5fdd8e7 100755
    {
 diff --git a/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
 new file mode 100644
-index 0000000..9307b15
+index 0000000..854f72e
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
-@@ -0,0 +1,1629 @@
+@@ -0,0 +1,1650 @@
 +/*
 + * Gfx_wrapper_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
 + *
@@ -1726,7 +1788,7 @@ index 0000000..9307b15
 +  if( ctUnifLog<8) {
 +    ctUnifLog++;
 +    const C3D_FVec *pvMVP = &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocMVP];
-+    CPrintF( TRANS("SAM3DS B11 UNIFLOG mvp[0]=(%d,%d,%d,%d) mvp[1]=(%d,%d,%d,%d) mvp[2]=(%d,%d,%d,%d) mvp[3]=(%d,%d,%d,%d) (milli)\n"),
++    CPrintF( TRANS("SAM3DS B12 UNIFLOG mvp[0]=(%d,%d,%d,%d) mvp[1]=(%d,%d,%d,%d) mvp[2]=(%d,%d,%d,%d) mvp[3]=(%d,%d,%d,%d) (milli)\n"),
 +             (int)(pvMVP[0].x*1000), (int)(pvMVP[0].y*1000), (int)(pvMVP[0].z*1000), (int)(pvMVP[0].w*1000),
 +             (int)(pvMVP[1].x*1000), (int)(pvMVP[1].y*1000), (int)(pvMVP[1].z*1000), (int)(pvMVP[1].w*1000),
 +             (int)(pvMVP[2].x*1000), (int)(pvMVP[2].y*1000), (int)(pvMVP[2].z*1000), (int)(pvMVP[2].w*1000),
@@ -1737,7 +1799,7 @@ index 0000000..9307b15
 +    // (1000 on the diagonal) for the menu's draws -- through Build 9
 +    // this store held the ZERO matrix for every draw.
 +    const C3D_FVec *pvTM = &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocTexMtx];
-+    CPrintF( TRANS("SAM3DS B11 TEXMTXLOG texmtx[0]=(%d,%d,%d,%d) texmtx[1]=(%d,%d,%d,%d) texmtx[2]=(%d,%d,%d,%d) texmtx[3]=(%d,%d,%d,%d) (milli)\n"),
++    CPrintF( TRANS("SAM3DS B12 TEXMTXLOG texmtx[0]=(%d,%d,%d,%d) texmtx[1]=(%d,%d,%d,%d) texmtx[2]=(%d,%d,%d,%d) texmtx[3]=(%d,%d,%d,%d) (milli)\n"),
 +             (int)(pvTM[0].x*1000), (int)(pvTM[0].y*1000), (int)(pvTM[0].z*1000), (int)(pvTM[0].w*1000),
 +             (int)(pvTM[1].x*1000), (int)(pvTM[1].y*1000), (int)(pvTM[1].z*1000), (int)(pvTM[1].w*1000),
 +             (int)(pvTM[2].x*1000), (int)(pvTM[2].y*1000), (int)(pvTM[2].z*1000), (int)(pvTM[2].w*1000),
@@ -1949,7 +2011,7 @@ index 0000000..9307b15
 +  static INDEX ctFrustumLog = 0;
 +  if( ctFrustumLog<4) {
 +    ctFrustumLog++;
-+    CPrintF( TRANS("SAM3DS B11 FRUSTUM fA=%d fB=%d fC=%d fD=%d near=%d far=%d (milli)\n"),
++    CPrintF( TRANS("SAM3DS B12 FRUSTUM fA=%d fB=%d fC=%d fD=%d near=%d far=%d (milli)\n"),
 +             (int)(fA*1000), (int)(fB*1000), (int)(fC*1000), (int)(fD*1000),
 +             (int)(fNear*1000), (int)(fFar*1000));
 +  }
@@ -2131,7 +2193,7 @@ index 0000000..9307b15
 +{
 +  CTR_ctStageRewinds++;
 +  if( CTR_ctStageRewinds<=8 || (CTR_ctStageRewinds % 64)==0) {
-+    CPrintF( TRANS("SAM3DS B11 RING rewind #%d staged=%d total=%d\n"),
++    CPrintF( TRANS("SAM3DS B12 RING rewind #%d staged=%d total=%d\n"),
 +             (int)CTR_ctStageRewinds, (int)CTR_slStageOff, (int)CTR_slStageTotal);
 +  }
 +}
@@ -2264,7 +2326,7 @@ index 0000000..9307b15
 +  if( CTR_bWorldClipArmed) return;
 +  CTR_bWorldClipArmed = TRUE;
 +  CTR_ctWorldClip = 0;
-+  CPrintF( TRANS("SAM3DS B11 WORLDCLIP armed (first RenderScene)\n"));
++  CPrintF( TRANS("SAM3DS B12 WORLDCLIP armed (first RenderScene)\n"));
 +}
 +
 +static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
@@ -2367,7 +2429,7 @@ index 0000000..9307b15
 +    const FLOAT fCw =  afMVP[3*4+0]*v0.x + afMVP[3*4+1]*v0.y + afMVP[3*4+2]*v0.z + afMVP[3*4+3];
 +    CTRTexObj *ptxLog = CTR_apBoundTex[0];
 +    if( bLogClip) {
-+      CPrintF( TRANS("SAM3DS B11 CLIPLOG tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
++      CPrintF( TRANS("SAM3DS B12 CLIPLOG tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
 +               (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
 +               (int)(ptxLog!=NULL && ptxLog->bAllocated),
 +               (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
@@ -2379,7 +2441,7 @@ index 0000000..9307b15
 +      // patch 17: same numbers under the WORLDCLIP tag for the first
 +      // draws after the first RenderScene (level geometry): a
 +      // perspective vertex must show z/w in (-1000, 0).
-+      CPrintF( TRANS("SAM3DS B11 WORLDCLIP tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
++      CPrintF( TRANS("SAM3DS B12 WORLDCLIP tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
 +               (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
 +               (int)(ptxLog!=NULL && ptxLog->bAllocated),
 +               (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
@@ -2677,7 +2739,7 @@ index 0000000..9307b15
 +  CTRTexObj *ptx = CTR_FindTex( ulName);
 +  if( ptx==NULL || !ptx->bAllocated) { CTR_ulOrientTexName = 0; return; }
 +  CTR_bOrientReady = TRUE;
-+  CPrintF( TRANS("SAM3DS B11 ORIENT tex=%u size=64x64 crc=%08x\n"),
++  CPrintF( TRANS("SAM3DS B12 ORIENT tex=%u size=64x64 crc=%08x\n"),
 +           (unsigned)ulName,
 +           (unsigned)CTR_OrientCRC32( pubAll, 64*64*4));
 +}
@@ -2687,7 +2749,7 @@ index 0000000..9307b15
 +static void CTR_OrientDrawLog( INDEX iQuad, const CTRVtx *pavQuad)
 +{
 +  for( INDEX i=0; i<4; i++) {
-+    CPrintF( TRANS("SAM3DS B11 ORIENTDRAW q=%d v%d pos=(%d,%d,%d) uv=(%d,%d) tex=%u\n"),
++    CPrintF( TRANS("SAM3DS B12 ORIENTDRAW q=%d v%d pos=(%d,%d,%d) uv=(%d,%d) tex=%u\n"),
 +             (int)iQuad, (int)i,
 +             (int)(pavQuad[i].x*1000), (int)(pavQuad[i].y*1000), (int)(pavQuad[i].z*1000),
 +             (int)(pavQuad[i].s*1000), (int)(pavQuad[i].t*1000),
@@ -2705,7 +2767,7 @@ index 0000000..9307b15
 +  if( !CTR_bOrientReady) CTR_BuildOrientTexture();
 +  CTRTexObj *ptx = CTR_bOrientReady ? CTR_FindTex( CTR_ulOrientTexName) : NULL;
 +  if( ptx==NULL || !ptx->bAllocated) {
-+    CPrintF( TRANS("SAM3DS B11 ORIENT frame=%d quads=0 tex=%u\n"),
++    CPrintF( TRANS("SAM3DS B12 ORIENT frame=%d quads=0 tex=%u\n"),
 +             (int)ctOrientFrames, (unsigned)CTR_ulOrientTexName);
 +    return;
 +  }
@@ -2790,7 +2852,7 @@ index 0000000..9307b15
 +
 +  // ORIENTLOG item 4: per-frame heartbeat -- a quad missing from the
 +  // photo is distinguishable from a draw missing from the log.
-+  CPrintF( TRANS("SAM3DS B11 ORIENT frame=%d quads=3 tex=%u\n"),
++  CPrintF( TRANS("SAM3DS B12 ORIENT frame=%d quads=3 tex=%u\n"),
 +           (int)ctOrientFrames, (unsigned)CTR_ulOrientTexName);
 +}
 +
@@ -2808,7 +2870,7 @@ index 0000000..9307b15
 +  static INDEX ctB7GenLogged = 0;
 +  if( ctB7GenLogged<40) {
 +    ctB7GenLogged++;
-+    CPrintF( TRANS("SAM3DS B11 texgen name=%u\n"), (unsigned)ulTexObject);
++    CPrintF( TRANS("SAM3DS B12 texgen name=%u\n"), (unsigned)ulTexObject);
 +  }
 +}
 +
@@ -2859,7 +2921,7 @@ index 0000000..9307b15
 +  if( pulTexture==NULL || pixWidth<=0 || pixHeight<=0) {
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B11 upload dropped: bad source (data=%p %dx%d)\n"),
++      CPrintF( TRANS("SAM3DS B12 upload dropped: bad source (data=%p %dx%d)\n"),
 +               (void*)pulTexture, (int)pixWidth, (int)pixHeight);
 +    }
 +    return;
@@ -2871,7 +2933,7 @@ index 0000000..9307b15
 +    // backend would upload into texture 0, i.e. nowhere, too)
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B11 upload dropped: nothing bound on unit %d\n"),
++      CPrintF( TRANS("SAM3DS B12 upload dropped: nothing bound on unit %d\n"),
 +               (int)GFX_iActiveTexUnit);
 +    }
 +    return;
@@ -2881,6 +2943,27 @@ index 0000000..9307b15
 +  // practice, this is a safety net
 +  PIX pixPW = 1; while( pixPW<pixWidth)  pixPW *= 2;
 +  PIX pixPH = 1; while( pixPH<pixHeight) pixPH *= 2;
++  // SAM3DS (patch 18, crash-analysis-build11.md): citro3d's
++  // C3D_TexInitWithParams rejects any axis below 8 -- proven from the
++  // Build 11 ELF's disassembly of the function itself (axis-8 must not
++  // exceed 1016, and the axis must be a power of two). SE level sets
++  // are full of sub-8 axes (1x1, 8x1, 1x4, 2x1, ...): Hatshepsut's
++  // first load logged 315 failed inits, i.e. 315 textures silently
++  // missing. Raise each axis to the 8px tile minimum. The staging loop
++  // below already edge-clamps the source into the padded dims, and on
++  // a degenerate axis every padded row/column is a copy of the single
++  // source row/column, so 0..1 UV sampling is unchanged.
++  if( pixPW<8 || pixPH<8) {
++    static INDEX ctB12TexPadLogged = 0;
++    if( ctB12TexPadLogged<20) {
++      ctB12TexPadLogged++;
++      CPrintF( TRANS("SAM3DS B12 texpad %dx%d -> %dx%d (citro3d min axis 8)\n"),
++               (int)pixWidth, (int)pixHeight,
++               (int)Max( pixPW, (PIX)8), (int)Max( pixPH, (PIX)8));
++    }
++    if( pixPW<8) pixPW = 8;
++    if( pixPH<8) pixPH = 8;
++  }
 +  if( (pixPW!=pixWidth || pixPH!=pixHeight) && !CTR_bNPOTWarned) {
 +    CTR_bNPOTWarned = TRUE;
 +    CPrintF( TRANS("SAM3DS CTR: NPOT texture %dx%d padded to %dx%d\n"),
@@ -3005,12 +3088,12 @@ index 0000000..9307b15
 +        aiStg[iC][0] = pubT[3]; aiStg[iC][1] = pubT[2];
 +        aiStg[iC][2] = pubT[1]; aiStg[iC][3] = pubT[0];
 +      }
-+      CPrintF( TRANS("SAM3DS B11 ORIENT src TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
++      CPrintF( TRANS("SAM3DS B12 ORIENT src TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
 +               aiSrc[0][0], aiSrc[0][1], aiSrc[0][2], aiSrc[0][3],
 +               aiSrc[1][0], aiSrc[1][1], aiSrc[1][2], aiSrc[1][3],
 +               aiSrc[2][0], aiSrc[2][1], aiSrc[2][2], aiSrc[2][3],
 +               aiSrc[3][0], aiSrc[3][1], aiSrc[3][2], aiSrc[3][3]);
-+      CPrintF( TRANS("SAM3DS B11 ORIENT stg TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
++      CPrintF( TRANS("SAM3DS B12 ORIENT stg TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
 +               aiStg[0][0], aiStg[0][1], aiStg[0][2], aiStg[0][3],
 +               aiStg[1][0], aiStg[1][1], aiStg[1][2], aiStg[1][3],
 +               aiStg[2][0], aiStg[2][1], aiStg[2][2], aiStg[2][3],
@@ -3114,7 +3197,7 @@ index 0000000..9307b15
 +  static INDEX ctB7BindBad = 0;
 +  if( CTR_apBoundTex[GFX_iActiveTexUnit]==NULL && ctB7BindBad<40) {
 +    ctB7BindBad++;
-+    CPrintF( TRANS("SAM3DS B11 bind unresolved tex name=%u (unit %d)\n"),
++    CPrintF( TRANS("SAM3DS B12 bind unresolved tex name=%u (unit %d)\n"),
 +             (unsigned)ulTexObject, (int)GFX_iActiveTexUnit);
 +  }
 +  MimicTexParams_CTR( tpLocal);
@@ -3510,7 +3593,7 @@ index ee781d3..3c76f26 100755
        __asm__ __volatile__ (
          "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
 diff --git a/Sources/Engine/World/WorldIO.cpp b/Sources/Engine/World/WorldIO.cpp
-index 19a3722..a5e8bc6 100644
+index 19a3722..46eb456 100644
 --- a/Sources/Engine/World/WorldIO.cpp
 +++ b/Sources/Engine/World/WorldIO.cpp
 @@ -15,6 +15,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -3528,7 +3611,7 @@ index 19a3722..a5e8bc6 100644
 +  // SAM3DS patch 17 (Build 11, lane-b-level-audit.md marker d1): LOAD
 +  // brackets -- a New Game attempt must be provable from the log
 +  // whichever way it ends (success below, throw -> LOAD FAILED).
-+  CPrintF( TRANS("SAM3DS B11 LOAD begin world=%s\n"), (const char *)fnmWorld);
++  CPrintF( TRANS("SAM3DS B12 LOAD begin world=%s\n"), (const char *)fnmWorld);
 +  try {
 +
    // remember the file
@@ -3539,10 +3622,10 @@ index 19a3722..a5e8bc6 100644
      CallProgressHook_t(1.0f);
    }
 +
-+  CPrintF( TRANS("SAM3DS B11 LOAD state done / game on\n"));
++  CPrintF( TRANS("SAM3DS B12 LOAD state done / game on\n"));
 +
 +  } catch (char *strError) {
-+    CPrintF( TRANS("SAM3DS B11 LOAD FAILED: %s\n"), strError);
++    CPrintF( TRANS("SAM3DS B12 LOAD FAILED: %s\n"), strError);
 +    throw;
 +  }
  }
@@ -3553,13 +3636,31 @@ index 19a3722..a5e8bc6 100644
    // read the world brushes from the file
    ReadBrushes_t(pistrm);
 +  // SAM3DS patch 17: brushes are in (the memory-risk phase is past)
-+  CPrintF( TRANS("SAM3DS B11 LOAD brushes done\n"));
++  CPrintF( TRANS("SAM3DS B12 LOAD brushes done\n"));
    // read current world state from the file
    ReadState_t(pistrm);
    pistrm->ExpectID_t("WEND"); // 'world end'
+@@ -627,8 +643,17 @@ void CWorld::ReadState_new_t( CTStream *istr) // throw char *
+ 
+   SetProgressDescription(TRANS("loading entities"));
+   CallProgressHook_t(0.0f);
++  // SAM3DS (patch 18, crash-analysis-build11.md): Build 11 died in
++  // this loop (a CTString free inside ReadProperties_t) with no
++  // position information. Bracket the loop and stamp every 128
++  // entities so a recurrence names its neighbourhood.
++  CPrintF( TRANS("SAM3DS B12 LOAD state begin entities=%d\n"), (int)ctEntities);
+   // for each entity
+   {for(INDEX iEntity=0; iEntity<ctEntities; iEntity++) {
++    if( (iEntity&127)==0) {
++      CPrintF( TRANS("SAM3DS B12 LOAD state entity %d/%d\n"),
++               (int)iEntity, (int)ctEntities);
++    }
+     // deserialize entity from stream
+     wo_cenAllEntities[iEntity].Read_t(istr);
+     CallProgressHook_t(FLOAT(iEntity)/ctEntities);
 diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
 new file mode 100644
-index 0000000..8134ba4
+index 0000000..2b544f3
 --- /dev/null
 +++ b/Sources/SeriousSam/BootMark3DS.cpp
 @@ -0,0 +1,112 @@
@@ -3577,7 +3678,7 @@ index 0000000..8134ba4
 +  // file is appended across runs, so the banner also separates runs).
 +  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
 +  if (f != NULL) {
-+    fprintf(f, "SAM3DS BUILD 10 (texmtx identity fix)\n");
++    fprintf(f, "SAM3DS BUILD 12 (texpad min-axis + freeguard)\n");
 +    fflush(f);
 +    fclose(f);
 +  }
@@ -3600,7 +3701,7 @@ index 0000000..8134ba4
 +
 +void Sam3dsDeathLog(const char *strLine)
 +{
-+  FILE *f = fopen("sdmc:/sam3ds/build11.log", "a");
++  FILE *f = fopen("sdmc:/sam3ds/build12.log", "a");
 +  if (f == NULL) return;
 +  fputs(strLine, f);
 +  fflush(f);
@@ -3632,7 +3733,7 @@ index 0000000..8134ba4
 +}
 +
 +/* Strong override of newlib's __assert_func (a weak symbol there):
-+ * name the assertion in build11.log, then take the stock abort path.
++ * name the assertion in build12.log, then take the stock abort path.
 + * Verified to win at link time via nm on the Build 4 ELF (see
 + * phase2/work-log.md); the fallback would be -Wl,--wrap=__assert_func. */
 +extern "C" void __assert_func(const char *file, int line,
@@ -3725,7 +3826,7 @@ index 78b7ce6..4c3f2fb 100644
    SE_UpdateWindowHandle( _hwndMain);
    _pixLastSizeI = pixSizeI;
 diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
-index 35cf583..222f673 100755
+index 35cf583..e39c97b 100755
 --- a/Sources/SeriousSam/SeriousSam.cpp
 +++ b/Sources/SeriousSam/SeriousSam.cpp
 @@ -28,10 +28,21 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
@@ -3855,8 +3956,8 @@ index 35cf583..222f673 100755
 +  // raw relative opens that bypass the stream layer (splash.bmp, ...).
 +  chdir("sdmc:/sam3ds/data");
 +  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
-+  // i.e. sdmc:/sam3ds/build11.log with the 3DS user dir.
-+  _strLogFile = "build11";
++  // i.e. sdmc:/sam3ds/build12.log with the 3DS user dir.
++  _strLogFile = "build12";
 +#endif
 +
  #ifdef PLATFORM_UNIX
@@ -4038,7 +4139,7 @@ index 35cf583..222f673 100755
 +    if( !bMenuActive && _gmRunningGameMode==GM_NONE
 +        && (_pGame->gm_csConsoleState==CS_OFF || _pGame->gm_csConsoleState==CS_TURNINGOFF)) {
 +      StartMenus();
-+      CPrintF( TRANS("SAM3DS B11 menus started (per-frame gate)\n"));
++      CPrintF( TRANS("SAM3DS B12 menus started (per-frame gate)\n"));
 +    }
 +#endif
      // notify game whether menu is active
@@ -4057,7 +4158,7 @@ index 35cf583..222f673 100755
  int main(int argc, char **argv)
  {
 +  SAM3DS_BOOTMARK("M1-main");
-+  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build11.log
++  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build12.log
    #ifdef BETAEXPIRE
      // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
      check_beta();
@@ -4126,7 +4227,7 @@ index 35cf583..222f673 100755
 +    // SAM3DS (patch 12): a NULL vp_hWnd makes CViewPort::SwapBuffers()
 +    // a no-op and silently kills frame pairing (Builds 3-5). Print the
 +    // handles so the state is on record in every future log.
-+    CPrintF( TRANS("SAM3DS B11 canvas: hwndMain=%p vp_hWnd=%p\n"),
++    CPrintF( TRANS("SAM3DS B12 canvas: hwndMain=%p vp_hWnd=%p\n"),
 +             (void*)_hwndMain,
 +             (pvpViewPort!=NULL) ? (void*)pvpViewPort->vp_hWnd : NULL);
 +#endif

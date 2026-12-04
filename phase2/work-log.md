@@ -367,3 +367,42 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   GAME -> Tourist -> Hatshepsut with spawn + 180-degree photos.
   Do NOT open Video options; do NOT quicksave.
 - Awaiting Nate's hardware verdict on Build 11.
+- Build 11 verdict (Dec 4, 2026): menu fully legible and
+  UNMIRRORED on video (mirror closed). New Game first failed on the
+  missing loose `Levels` folder (our SD-layout omission); with it
+  copied in, the retry showed the Hatshepsut intro parchment, then
+  CRASHED in the entity-state phase (dump 26). Analysis:
+  crash-analysis-build11.md + hardware-verdict-build11.md. Two
+  findings: (1) 315 C3D_TexInit failures -- citro3d requires both
+  axes POT and >= 8 (proven from the function's own disassembly in
+  the Build 11 ELF); SE level sets are full of sub-8 textures, all
+  silently dropped. (2) The crash itself: _free_r walking a garbage
+  chunk chain from a CTString free inside ReadProperties_t (freed
+  chunk "size" 0x3C0000, next-chunk size 0x85D911EC, fault at
+  0x8EAE41E8). The texture path is EXONERATED for the crash (failed
+  inits return before any write; every consumer is bAllocated-
+  guarded; zero canary stomps / size mismatches / malloc failures
+  in the log). The sprayer is NOT convicted -- stated plainly.
+- BUILD 12 EXECUTED (Dec 4, 2026) — patch 18: (a) texpad:
+  UploadTexture_CTR raises any padded axis below 8 to 8
+  (edge-clamped staging keeps 0..1 UV sampling exact on degenerate
+  axes), capped texpad log lines; (b) FREEGUARD: FreeMemory
+  validates the dlmalloc chunk header (window + alignment checked
+  before any dereference; not-mmapped, masked size in [16, 256MB],
+  next-chunk address in-window) and SKIPS an insane free with a
+  named log line (pointer, size field, caller) -- the crash becomes
+  evidence and the load survives it; (c) ReadState_new_t state
+  progress markers (begin + every 128 entities) so a recurrence
+  names its neighbourhood. LOAD brackets kept. Identity: banner
+  "Serious Sam 3DS Build 12" / "SAM3DS BUILD 12 (texpad min-axis +
+  freeguard)" (the BootMark banner had lagged at BUILD 10; fixed),
+  engine log build12.log, markers rebranded B11 -> B12 (32 B12
+  strings in the ELF, zero B11/build11). ELF 12,398,812 B preserved
+  as phase2/runs/ssam-tfe-BUILD12.elf. Packaged:
+  builds/sam3ds-BUILD12-178.cia (CTR-P-SAM13, UniqueId 0x53A0D,
+  title 0x00040000053A0D00 verified in-file x5, Build 11 title
+  absent) + .3dsx. Test card: builds/test-card-build12.md --
+  success = LOAD state done / game on + the Hatshepsut spawn view,
+  zero TexInit failures; a FREEGUARD line + survival is the
+  second-best outcome. Do NOT open Video options; do NOT quicksave.
+- Awaiting Nate's hardware verdict on Build 12.
