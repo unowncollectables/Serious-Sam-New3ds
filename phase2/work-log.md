@@ -406,3 +406,59 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   zero TexInit failures; a FREEGUARD line + survival is the
   second-best outcome. Do NOT open Video options; do NOT quicksave.
 - Awaiting Nate's hardware verdict on Build 12.
+- BUILD 12 HARDWARE VERDICT (Dec 4, 2026) — Nate: "ALMOST THERE".
+  Log: LOAD brushes done -> LOAD state begin entities=1585 ->
+  markers for entities 0 and 128 -> death before the 256 marker.
+  texpad WORKED (zero C3D_TexInit failures, vs 315 in Build 11).
+  NO FREEGUARD line. Dump 27 (crash_dump_00000027.dmp) +
+  crash-analysis-build12.md: same _free_r death as dump 26
+  (pc _free_r+0x3C, `ldr r3,[r4,#4]`, FAR 0x11DD589C), same chain
+  FreeMemory <- operator>>(CTString) <- ReadProperties_t <-
+  ReadState_new_t, in-flight chunk IDs DTRS/PRPS again. The freed
+  chunk's size field was 0x08EEABA0 -- pointer-shaped garbage
+  (~142.9 MiB, 8-aligned, flags clear) that PASSED all three
+  window-relative FREEGUARD checks; the computed next chunk
+  0x11DD5898 was in-window but unmapped. Lane DUMP ground truth:
+  dlmalloc top chunk 0x091CF430 -> only 3,032,888 B of heap above
+  the freed chunk; the claimed size is ~49x the remaining heap.
+- WLD FORENSICS (Dec 4, 2026) — phase2/build13/wld-entity-window.md
+  + wldparse/wldparse.py: the offline parser walks the retail
+  01_Hatshepsut.wld state stream in exact lockstep with the
+  engine's reader; 1585/1585 entities, zero desyncs, lands exactly
+  on the ENOR chunk. The file is PERFECT. Crashing entity CONFIRMED
+  from the file side: #141 (Trigger, uid 2216; dump 26's was #103,
+  Trigger, uid 1515). In both builds the dying read is prop[21]
+  CTrigger.m_strMessage (EPT_STRINGTRANS): a DTRS chunk with length
+  0 -- a 12-byte read that allocates 1 byte and reads zero payload.
+  Entity #78 (1st Trigger) has a byte-identical DTRS read and
+  survived both builds. DTRS census: 111 in file, 103 of them
+  len 0, max STRING length anywhere 61. CONCLUSION: the file
+  supplies nothing corrupt; the freed chunk's header was garbage
+  BEFORE the read began -- pre-existing heap corruption written
+  earlier (brush/preload/creation phase or earlier state reads),
+  merely DETECTED at the first DTRS free that walks into it, which
+  is why the detection point moved 103 -> 141 between builds on an
+  identical file. The file-content branch is CLOSED; the sprayer
+  is engine/port-side.
+- BUILD 13 EXECUTED (Dec 4, 2026) — patch 19: FREEGUARD gains
+  heap-break-relative bounds (heap base from dlmalloc's own
+  __malloc_sbrk_base; break from sbrk(0); a chunk must satisfy
+  chunk >= base, chunk < break, masked size <= break - chunk;
+  break value printed in the log line; cap raised to 25; no
+  next-header dereference anywhere). Dump 27's free fails the new
+  size test by ~49x before any dereference. State markers every
+  32 entities for 0-511, every 128 thereafter. Markers rebranded
+  B12 -> B13 (32 B13 strings in the ELF, zero B12); banner
+  "SAM3DS BUILD 13 (freeguard break-bounds + state markers/32)",
+  engine log build13.log. ELF preserved as
+  phase2/runs/ssam-tfe-BUILD13.elf. Packaged:
+  builds/sam3ds-BUILD13-178.cia (CTR-P-SAM14, UniqueId 0x53A0E,
+  title 0x00040000053A0E00 verified in-file, Build 12 title
+  absent) + .3dsx. Test card: builds/test-card-build13.md.
+  Prediction (Lane WLD): with insane frees skipped, the load
+  should sail past #141 and finish -- every later entity parses
+  cleanly offline. A B13 FREEGUARD line naming mem/size/caller/
+  break followed by LOAD state done is the expected-best outcome;
+  if it still dies in the loop, the marker index will likely move
+  again (more evidence the sprayer writes during the loop itself).
+- Awaiting Nate's hardware verdict on Build 13.
