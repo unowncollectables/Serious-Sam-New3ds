@@ -752,10 +752,78 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   0x53A13, title 0x00040000053A1300 verified in-file x5
   word-swapped / x2 BE, SAM18 absent) + .3dsx. Test card
   builds/test-card-build18.md. Cumulative fgs-working-
-  tree.patch regenerated (39 files). PUSH: staged
-  (repo-push/sam-build18.paths, 10 paths) into
-  repo-push/sam/ and push attempted in-session; outcome
-  recorded in sam.muse-github-snapshot-sync.json.
+  tree.patch regenerated (39 files). PUSH LANDED:
+  staged (repo-push/sam-build18.paths, 10 paths) into
+  repo-push/sam/ and pushed -- commit
+  6fc8de7eb517ad950fa36b734611d0c8497f40de on main,
+  sync record advanced (19 entries). This outcome line
+  postdates the pushed log copies; staged copies carry
+  it for the next push.
   Awaiting Nate's hardware verdict (photo at game-on =
   lavender money shot; play past frame 7,500; first
   hands verdict on the Controls0.ctl preset).
+- Build 19 (patch 25, CONVERGENCE): three lanes integrated
+  (LOCK bounded ring sync, LOAD timers + guard wins, BAR
+  bottom loading bar) + all deferred seams wired at
+  convergence (gfx-init/menu LOADTIMER marks, heartbeat
+  ring fields, BAR entity-count write-sites in WorldIO --
+  texture stage honestly counts-invalid, no invented
+  total) + LOCK recovery hardened (NONBLOCK re-open via
+  CTR_ReopenFrameNonBlock; ctr_Finish + the two patch-10
+  first-frame syncs left unbounded as documented
+  residuals). TEXTURE: mip clamp (LOD maxLevel clamped
+  to last written level on a mismatch break, MIPCLAMP
+  logged once per texture), ORIENT stale-bind restore,
+  FNV-1a checksum bracket at post-frms / at-upload /
+  at-capture (all capped 128; Azahar: at-upload ==
+  at-capture checksums matched, post-frms deterministic
+  across runs), fetch discriminators (EMITSTATE bind
+  identity x8, WORLDCLIP2 uv1/uv2 + texmod + blend +
+  chk). CLASS-44 FOLD-IN (audit-class44.md S1): exit-kind
+  capture (QuitGame / WM_QUIT / End; aptMainLoop false =
+  parked), parked EndDriver skips RenderTargetDelete x2
+  + C3D_Fini + own gfxExit with flushed SKIPPED lines
+  (CPU-side frees only, new CTR_ShutdownBackendCPUSide),
+  voluntary teardown bracketed, S5 (SDL N3DS_VideoQuit
+  gfxExit) not skippable without editing SDL -- named by
+  a flushed pre-SDL_Quit line instead, S6 (SDL threadJoin
+  U64_MAX) documented residual, and Sam's first
+  clean-exit marker at the end of End(). All EXIT lines
+  are CPrintF (console fflushes per line). SMOKE CATCHES
+  (all fixed in-build): post-frms TEXCHK name was empty
+  (stock assigns GetName after Read_t) -> stream
+  description used; the extended WORLDCLIP line was
+  silently truncated by CTString::VPrintF's static
+  buffer (grows only on MSVC-style -1 returns; newlib
+  vsnprintf returns needed length) -> new fields split
+  onto WORLDCLIP2. TOOL BUG: vendored makerom's
+  version.h VER_MAJOR/VER_MINOR macros collide with its
+  title-version enum indices (minor write lands at
+  titleVersion[19]) so stock makerom can only emit
+  x.0.0 -- packed with a macro-renamed makerom build
+  kept at phase2/build19/makerom-b19/. Rebrand B18->B19
+  (79 B19 strings in ELF, 0 B18). Azahar smokes
+  (evidence-20261204-180724 / -182116 / -184044, the
+  last on the shipped binary: WORLDCLIP2 x8 complete
+  with chk values, game-on reached):
+  full ladder, clean load (regmiss=117, LAYOUT exact,
+  skipped=0), game-on reached, LOADTIMER ladder sane,
+  TEXCHK/EMITSTATE/WORLDCLIP(2) firing, bottom bar
+  DRAWING in Azahar (presents rotated in Azahar's
+  window -- the hardware photo settles orientation, as
+  the BAR lane flagged). HONEST WEIGHT: Azahar proves
+  boot/load/instrumentation; the lock, mip and exit
+  fixes are hardware verdicts. ELF preserved
+  phase2/runs/ssam-tfe-BUILD19.elf. Packaged
+  builds/sam3ds-BUILD19-178.cia (FROZEN identity:
+  CTR-P-SAM19, UniqueId 0x53A13, title
+  0x00040000053A1300, version 1.19.0 -- verified in-file:
+  TMD title + version raw 1328, SAM19 present, SAM18
+  absent; installs OVER Build 18 as an update) + .3dsx.
+  Test card builds/test-card-build19.md. Cumulative
+  fgs-working-tree.patch regenerated (40 files). PUSH
+  STAGED (repo-push/sam-build19.paths, 12 paths) into
+  repo-push/sam/; push attempt follows the staged
+  record. Awaiting Nate's hardware verdict (bottom-bar
+  photo + orientation, game-on photo, play past the old
+  lock point, HOME + voluntary exit tests).
