@@ -296,3 +296,41 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
     left-of-centre (menu art or garbage?)? menu/text/DOWN usuals?
     top-left artifact still there?
 - Awaiting Nate's hardware verdict on Build 9.
+- Awaiting Nate's hardware verdict on Build 9.
+- **BUILD 9 VERDICT** (Dec 3, 2026): magenta TESTQUAD VISIBLE in
+  Nate's photo; the black box below it is the textured TESTQUAD
+  sampling tex=19 (the PrintDisplayModeInfo font atlas -- Lane A
+  identification). Full record: hardware-verdict-build9.md.
+- **BUILD 10 EXECUTED** (Dec 3, 2026) — the EmitState bisect
+  converged BEFORE the bisect was needed: Lane A's field-by-field
+  audit (phase2/build10/lane-a-emitstate-audit.md) and an
+  independent coordinator source read named the same PROVEN root
+  cause (crash-analysis-build9.md): CTR_afTexMtx was never
+  identity-initialised -- a zero-initialised static whose only
+  writer (ctr_SetTextureMatrix) is only ever called by terrain
+  code, because GL defaults the texture matrix to identity and the
+  engine relies on it. The shader's projective divide turned every
+  textured draw's UVs into garbage (rcp(0)); untextured draws were
+  immune, which is the whole Builds 6-9 visibility split.
+  - Fix (patch 16): CTR_InitMatrixState() identities all texture
+    matrices, called from InitDriver_CTR's state-reset block;
+    TEXMTXLOG read-back (first 8 uploads) so the hardware log
+    proves the fix; TESTQUAD's textured half now binds the first
+    ALLOCATED registry entry instead of falling back to name 1
+    (which doesn't exist in the first frames). Forced-flat bisect
+    NOT shipped -- pre-agreed follow-on only if TEXMTXLOG reads
+    identity and the menu still doesn't appear. Lane A's P2
+    (frame-1 GX budget cycles) and PL1 (menu blend as amplifier)
+    documented, deliberately untouched.
+  - Identity: banner "SAM3DS BUILD 10 (texmtx identity fix)",
+    engine log build10.log, Console.cpp first line Build 10,
+    markers rebranded B9 -> B10 (15 strings). Verified in the
+    compiled ELF (16 B10 strings, TEXMTXLOG + banner present, ZERO
+    B9/build9 strings). ELF 12,388,556 B, preserved as
+    phase2/runs/ssam-tfe-BUILD10.elf.
+  - Packaged: builds/sam3ds-BUILD10-178.cia (CTR-P-SAM11, UniqueId
+    0x53A0B, title 0x00040000053A0B00 verified in-file, SAM10
+    absent) + .3dsx. Test card: builds/test-card-build10.md --
+    key questions: menu visible at boot untouched? text legible?
+    DOWN visibly moves selection? TEXMTXLOG must read identity.
+- Awaiting Nate's hardware verdict on Build 10.
