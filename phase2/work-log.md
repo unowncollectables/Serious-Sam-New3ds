@@ -530,3 +530,134 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   hunt keeps priority per Nate). Also gated, like all Sam
   code work, on Nate's approval to work in the engine tree
   (execution-risk hold, see the Build 14 entry above).
+- Build 15 (night shift 1, Lane D; patch 21): TEXHIT +
+  FREEGUARD v4 neighbour guard + read ctx, on Build 14.
+  Inputs: crash-analysis-build14.md (dump 29: killer free
+  passed v3 + registry, own header legal 0x29; the fake was
+  the NEXT chunk -- fd = CModelDestruction vtable+8 in .data,
+  bk = 5; death at entity #401, ModelHolder2 STRING read)
+  and build15/sprayer-source-audit.md (Lane B: the 256-B
+  records are texture pixel data -- CTR 8x8 RGBA8 tiles,
+  pubLin/pubStage staging, td_pulFrames rows; uploads fire
+  during the state read). TEXHIT: texture pixel buffers
+  tagged in a static 4096-entry table while the registry
+  window is open (td_pulFrames at Texture.cpp:788/915/1294,
+  labels frames:/frames-fx: + texture file name; pubLin /
+  pubStage at Gfx_wrapper_CTR.cpp:1430/1474, labels
+  lin:/stage: + GL name); untagged on free (FreeMemory
+  normal path, wrapper raw-free sites, tag moved across
+  ResizeMemory realloc); window close marks survivors
+  stale; overflow counts + TEXFULL once, never breaks.
+  Every guard catch line (FREEGUARD/REGSIZE/REGMISS/
+  NEIGHBOUR) gains TEXHIT=<label>+0x<off> off%256=<n> (or
+  none) and CTX. Read ctx: ReadProperties_t found-branch
+  STRING (EntityProperties.cpp:301) and STRINGTRANS (:313)
+  record class name (dec_strName), property name
+  (ep_strName) and destination address (entity base +
+  ep_slOffset) into plain globals; ReadState_new_t resets
+  the entity ordinal at entry (WorldIO.cpp:576) and sets it
+  per pass-2 iteration (:677). FREEGUARD v4
+  (Memory.cpp:441 Sam3DSNeighbourInsane): after v3 +
+  registry pass, walk _free_r's forward-consolidation path
+  with bounds checks before every dereference past the
+  size words (next+8 <= break, after-next in window; top
+  chunk skipped); if consolidation would engage, next
+  chunk's fd/bk must be 8-aligned and inside [heap base,
+  break) -- dump 29's fake fails both. Failure: free
+  skipped, counted with the other skips, logged FREEGUARD
+  NEIGHBOUR (64 printed). Same check in ResizeMemory
+  (REGROW bypass instead of realloc). Known cost: a legit
+  free chunk at a bin head/tail has one fd/bk at the
+  __malloc_av_ sentinel (.bss, outside the heap window) and
+  also trips v4 -- bounded leak, accepted for this
+  diagnostic build, measured by the NEIGHBOUR count.
+  Markers rebranded B14 -> B15 (42 SAM3DS B15 strings in
+  the ELF, zero B14); banner "SAM3DS BUILD 15 (texhit +
+  neighbour guard + read ctx)", engine log build15.log.
+  Build: MAKEEXIT=0, zero errors (engine-build15.log).
+  ELF preserved as phase2/runs/ssam-tfe-BUILD15.elf.
+  Packaged: builds/sam3ds-BUILD15-178.cia (CTR-P-SAM16,
+  UniqueId 0x53A10, title 0x00040000053A1000 verified
+  in-file x5, Build 14 title absent) + .3dsx. Test card:
+  builds/test-card-build15.md. The cumulative
+  phase2/fgs-working-tree.patch WAS regenerated this time
+  (git diff HEAD in the engine tree ran clean; 33 files,
+  adds Memory.h + EntityProperties.cpp vs the Build 13-era
+  patch) -- closing the Build 14 note's pending item.
+- Awaiting Nate's hardware verdict on Build 15.
+- Build 16 (night shift 1, convergence build; patch 22):
+  ROOT-CAUSE FIX + stream fix + FREEGUARD v5 + terrain B4,
+  on Build 15. Inputs: night-shift/trigger-message-audit.md
+  (Lane J: the "sprayer" CONVICTED -- short enums. The N3DS
+  CMake branch never set -fno-short-enums, so CTrigger's ten
+  EventEType fields were 1 byte each; ReadProperties_t's
+  4-byte INDEX store for m_eetEvent10 @289 zeroed the low
+  byte of m_strMessage's buffer pointer @292, and the
+  Message read freed ptr & ~0xFF -- every Build 11-15
+  signature explained), night-shift/booktex-stream-audit.md
+  (Lane I: Build 15's post-"game on" Azahar death was the
+  SDL timer thread's CTSTREAM_END clearing the process-wide
+  plain-global THREADLOCAL stream flag; next CTMemoryStream
+  ctor called FatalError), night-shift/terrain-texmtx-audit
+  .md (Lane F: B4 fix spec). Changes: (1) CMakeLists.txt
+  N3DS branch gains add_compile_options(-fno-short-enums),
+  mirroring the Vita branch; FULL rebuild (make clean;
+  flags verified in Entities/Game/ssam flags.make). Layout
+  probe with exact Entities flags: sizeof(EventEType) 1->4,
+  offsetof(CTrigger, m_strMessage) 292->320, sizeof(CTrigger)
+  356->384, CLight/CDoorController offsets unchanged --
+  Lane J's numbers exactly. Pre-flight greps clean (no
+  enum sizeof/serialization outside the property system, no
+  entity classes in precompiled libs). (2) Network.cpp
+  HandleTimer CTSTREAM bracket neutralised under
+  PLATFORM_3DS (guard widened with SINGLE_THREADED), comment
+  citing the ThreadLocalStorage.h plain-global compromise;
+  other platforms unchanged. (3) Read-ctx hygiene:
+  Sam3DSSetReadEntity now clears class/prop/dst at entity
+  start; ReadProperties_t resets ctx to this entity at
+  entry and its FILENAME case records ctx; CTFileName
+  operator>> (FileName.cpp) self-identifies via new
+  Sam3DSNoteFileNameRead -- Build 15's stale Light/Name line
+  cannot recur. (4) Boot layout line: CTrigger::
+  Sam3DSLayoutProbe in Trigger.es (functions: + call at top
+  of Main()) prints once at first Trigger init:
+  "SAM3DS B16 LAYOUT sizeof(EventEType)=%d offsetof(
+  CTrigger,m_strMessage)=%d sizeof(CTrigger)=%d". NOTE:
+  Trigger.cpp/.h/_tables.h are ECC-generated from the .es;
+  the first attempt (hook in generated CTrigger_New) was
+  silently overwritten by ECC regeneration and caught only
+  by the ELF string check -- the .es is the durable site.
+  (5) FREEGUARD v5 (Memory.cpp/h): per-class UNcapped
+  counters (insane/regsize/regmiss/neighbour, process
+  lifetime) printed by Sam3DSPrintGuardCounts at LOAD state
+  done (WorldIO Load_t) and at exit (SeriousSam SubMain,
+  before End()); NEIGHBOUR check exempts fd/bk inside
+  [&__malloc_av_, +0x800) -- the dlmalloc bin sentinel,
+  identified via the dlmalloc data symbol next to
+  __malloc_sbrk_base, killing v4's bin-head/tail false
+  positives; all v3/v4 protections otherwise unchanged.
+  (6) Terrain B4: gfxSetTextureMatrix2 (TerrainRender.cpp)
+  body replaced with gfxSetTextureMatrix(NULL)/(mgl16) via
+  CreateOpenGLMatrix per Lane F's exactness argument;
+  engine-side only; patch comment flags the dead-code twin
+  RenderPatches_View. (7) Rebrand B15->B16 (44 SAM3DS B16
+  strings in the ELF, zero SAM3DS B15 / build15; the only
+  "B15" strings left are SDL's ARGB1555 pixel-format
+  names). Build: MAKEEXIT=0 full rebuild (353 objects;
+  bison/flex had to be apt-installed mid-shift -- make
+  clean removed the generated Parser.cpp/Scanner.cpp and
+  the toolchain lacked them; noted for future full
+  rebuilds). ELF preserved as phase2/runs/ssam-tfe-BUILD16
+  .elf. Packaged: builds/sam3ds-BUILD16-178.cia (CTR-P-
+  SAM17, UniqueId 0x53A11, title 0x00040000053A1100
+  verified in-file x5, Build 15 title absent) + .3dsx.
+  Test card: builds/test-card-build16.md (includes the
+  sd-controls Controls0.ctl copy step so the first
+  hardware load doubles as the first controls test).
+  Cumulative phase2/fgs-working-tree.patch regenerated
+  (37 files). PUSH STAGED ONLY: repo-push/sam-build16
+  .paths (10 paths) copied into repo-push/sam/; NOT
+  pushed -- Build 15's push is still gated on Nate's tap
+  and Build 16 joins the same morning queue. No push
+  attempted, sync record not advanced.
+- Awaiting Nate's hardware verdict on Build 16.
