@@ -259,3 +259,40 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
     menu visible at boot untouched? text legible? DOWN selection
     visibly moving? CLIPLOG z/w must read -1000.
 - Awaiting Nate's hardware verdict on Build 8.
+- **BUILD 9 EXECUTED** (Dec 3, 2026, Lane B) — TESTQUAD identity-MVP
+  probe + UNIFLOG (patch spec phase2/patches/15-build9.md):
+  - Context: Build 8's CLIPLOG proved the CPU clip math correct, yet
+    hardware shows green Fill + one small dark state-responsive
+    artifact top-left. The agreed discriminator is a hard-coded
+    identity-MVP test draw bypassing everything upstream.
+  - Probe (patch 15): `CTR_TestQuad()` in Gfx_wrapper_CTR.cpp, called
+    from `CTR_EndFrame` (Gfx_CTR.cpp) BEFORE `C3D_FrameEnd` — the
+    only seam after ALL engine draws of the frame (a hook inside
+    ctr_DrawElements would be overwritten by the next draw's
+    uniforms/BufInfo). First 120 frames: an untextured MAGENTA quad
+    (clip x [0.1,0.8], y [-0.3,0.4], z=-0.5, centre-right, clear of
+    the artifact) + a TEXTURED quad (clip x [-0.8,-0.1], bound menu
+    texture or name 1, TEV MODULATE; skipped+logged if no allocated
+    texture object). Fully self-contained state (TEV, blend
+    ONE/ZERO, depth off, cull none, identity MVP+texmtx via named
+    C3D_Mtx fields), staged through the normal CTR_StageAlloc ring +
+    BufInfo path. No state restored — verified every touched item is
+    re-emitted per draw by CTR_EmitState/CTR_UploadMatrices (the one
+    exception, the texture bind on untextured draws, is inert: that
+    TEV never samples texture 0).
+  - UNIFLOG: first 8 CTR_UploadMatrices uploads read the MVP back
+    from citro3d's uniform store (C3D_FVUnif[GPU_VERTEX_SHADER]
+    [CTR_iLocMVP..+3], named FVec fields, milli) — 1:1 comparable
+    against CLIPLOG's CPU fold for the same draw. CLIPLOG kept.
+  - Identity: banner "SAM3DS BUILD 9 (TESTQUAD probe + UNIFLOG)",
+    engine log build9.log, Console.cpp first line Build 9, markers
+    rebranded B8 -> B9. Verified in the compiled ELF (TESTQUAD /
+    UNIFLOG / B9 CLIPLOG strings present; ZERO B8 strings). ELF
+    12,388,452 B, preserved as phase2/runs/ssam-tfe-BUILD9.elf.
+  - Packaged: builds/sam3ds-BUILD9-178.cia (CTR-P-SAM10, UniqueId
+    0x53A0A, title 0x00040000053A0A00 verified in-file, SAM9 absent)
+    + .3dsx. Test card: builds/test-card-build9.md — key questions:
+    magenta rectangle right-of-centre? textured rectangle
+    left-of-centre (menu art or garbage?)? menu/text/DOWN usuals?
+    top-left artifact still there?
+- Awaiting Nate's hardware verdict on Build 9.
