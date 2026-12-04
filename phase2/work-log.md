@@ -334,3 +334,36 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
     key questions: menu visible at boot untouched? text legible?
     DOWN visibly moves selection? TEXMTXLOG must read identity.
 - Awaiting Nate's hardware verdict on Build 10.
+
+- Build 11 (Dec 4, 2026): ORIENT probe + swizzle row reversal +
+  level-load path opened. Lane A inquest (build11/lane-a-mirror-
+  inquest.md): no s-axis defect provable from source -- glyphs are
+  the CORRECT glyphs mirrored per element, so no global s-flip was
+  shipped (it would break atlas text); the one PROVEN gap is the
+  PICA tiled row order (t axis): CTR_SwizzleLevel now reverses the
+  source row at both granularities (tile row + within-tile row).
+  The s axis is convicted by the ORIENT probe instead: one
+  procedural 64x64 texture (quadrants + arrow + F, CRC32 5bce0915)
+  drawn three ways (Q1 sampler-only, Q2 wrapper staging, Q3
+  PutTexture UV assignment + 0.25px inset) for the first 120
+  frames, with ORIENT src/stg corner readout in the log proving
+  the upload transform in numbers. Lane B level audit
+  (build11/lane-b-level-audit.md): B1 RenderScene's API gate
+  rejected GAT_CTR outright -- the world pipeline had NEVER run;
+  gate now admits CTR. B2 staging-ring split-alloc reserve
+  (combined vertex+index footprint via CTR_StageEnsure, RING
+  rewind telemetry). B3 GX budget check moved ahead of staging.
+  B4 (terrain's raw pgl* texture-matrix pointers) deferred --
+  Hatshepsut is brush-only. LOAD brackets in CWorld::Load_t,
+  WORLDCLIP armed by the first RenderScene, FRUSTUM one-shot.
+  Identity: banner "Serious Sam 3DS Build 11", engine log
+  build11.log, markers rebranded B10 -> B11. ELF preserved as
+  phase2/runs/ssam-tfe-BUILD11.elf. Packaged:
+  builds/sam3ds-BUILD11-178.cia (CTR-P-SAM12, UniqueId 0x53A0C,
+  title 0x00040000053A0C00 verified in-file, Build 10 title
+  absent) + .3dsx. Test card: builds/test-card-build11.md --
+  ORIENT photo (three identical squares: TL red/TR green/BL blue/
+  BR white, arrow right, F upright), menu readable?, then NEW
+  GAME -> Tourist -> Hatshepsut with spawn + 180-degree photos.
+  Do NOT open Video options; do NOT quicksave.
+- Awaiting Nate's hardware verdict on Build 11.

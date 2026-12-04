@@ -158,7 +158,7 @@ index b275985..8158866 100755
      if(NOT VITA)
          set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
 diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
-index ee6e516..b3700d7 100644
+index ee6e516..055fae6 100644
 --- a/Sources/Engine/Base/Console.cpp
 +++ b/Sources/Engine/Base/Console.cpp
 @@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
@@ -167,7 +167,7 @@ index ee6e516..b3700d7 100644
  
 +#ifdef PLATFORM_3DS
 +  // print the build banner as line 1 of the log (house style)
-+  CPrintF("Serious Sam 3DS Build 10\n");
++  CPrintF("Serious Sam 3DS Build 11\n");
 +#else
    // print one dummy line on start
    CPrintF("\n");
@@ -193,7 +193,7 @@ index b8bda82..cd67ac6 100644
  
 diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
 new file mode 100644
-index 0000000..1b9f6d1
+index 0000000..8faa78c
 --- /dev/null
 +++ b/Sources/Engine/Base/SDL/BootMark3DS.h
 @@ -0,0 +1,31 @@
@@ -214,7 +214,7 @@ index 0000000..1b9f6d1
 +}
 +#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
 +/* Build 4 death capture (patch 09): append one line to the engine log
-+ * (sdmc:/sam3ds/build10.log) with the boot markers' dependency-free
++ * (sdmc:/sam3ds/build11.log) with the boot markers' dependency-free
 + * open-append-flush-close discipline, so an abort/assert/terminate
 + * leaves its reason in the log instead of dying mute on the discarded
 + * stderr. Implemented in SeriousSam/BootMark3DS.cpp. */
@@ -608,8 +608,41 @@ index db79af1..179b8fe 100755
    // Direct3D
  #ifdef SE1_D3D
    else if( eAPI==GAT_D3D)
+diff --git a/Sources/Engine/Graphics/DrawPort_RenderScene.cpp b/Sources/Engine/Graphics/DrawPort_RenderScene.cpp
+index 01718eb..9c09b19 100755
+--- a/Sources/Engine/Graphics/DrawPort_RenderScene.cpp
++++ b/Sources/Engine/Graphics/DrawPort_RenderScene.cpp
+@@ -23,6 +23,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include <Engine/Graphics/RenderScene.h>
+ #include <Engine/Graphics/Texture.h>
+ #include <Engine/Graphics/GfxLibrary.h>
++#include <Engine/Graphics/Gfx_CTR.h>   // SAM3DS patch 17: CTR_ArmWorldClip (inert off-3DS)
+ #include <Engine/Graphics/GfxProfile.h>
+ #include <Engine/Graphics/ShadowMap.h>
+ #include <Engine/Graphics/Fog_internal.h>
+@@ -1843,9 +1844,18 @@ void RenderScene( CDrawPort *pDP, ScenePolygon *pspoFirst, CAnyProjection3D &prP
+   ASSERT( GfxValidApi(eAPI) );
+ 
+ #ifdef SE1_D3D
+-  if( eAPI!=GAT_OGL && eAPI!=GAT_D3D) return;
++  if( eAPI!=GAT_OGL && eAPI!=GAT_D3D && eAPI!=GAT_CTR) return;
+ #else
+-  if( eAPI!=GAT_OGL) return;
++  if( eAPI!=GAT_OGL && eAPI!=GAT_CTR) return;
++#endif
++
++#ifdef PLATFORM_3DS
++  // SAM3DS patch 17 (Build 11, lane-b-level-audit.md B1): reaching this
++  // line under GAT_CTR used to be impossible -- the gate above returned
++  // for every non-OGL API, so the world pipeline never ran on the CTR
++  // backend at all. Arm the WORLDCLIP one-shot log (first call only;
++  // CTR_ArmWorldClip is itself one-shot).
++  if( eAPI==GAT_CTR) CTR_ArmWorldClip();
+ #endif
+ 
+   // some cvars cannot be altered in multiplayer mode!
 diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
-index 56c5baa..50c967c 100755
+index 56c5baa..5b1fea2 100755
 --- a/Sources/Engine/Graphics/GfxLibrary.cpp
 +++ b/Sources/Engine/Graphics/GfxLibrary.cpp
 @@ -16,6 +16,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -722,7 +755,7 @@ index 56c5baa..50c967c 100755
 +    static BOOL sam3ds_bSwapSkipLogged = FALSE;
 +    if( !sam3ds_bSwapSkipLogged) {
 +      sam3ds_bSwapSkipLogged = TRUE;
-+      CPrintF( TRANS("SAM3DS B10 swap skipped: pvp not the active viewport (no endframe)\n"));
++      CPrintF( TRANS("SAM3DS B11 swap skipped: pvp not the active viewport (no endframe)\n"));
 +    }
 +#endif
      return;
@@ -800,10 +833,10 @@ index 68dd196..02f9336 100755
  
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.cpp b/Sources/Engine/Graphics/Gfx_CTR.cpp
 new file mode 100644
-index 0000000..e205353
+index 0000000..767762d
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.cpp
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,415 @@
 +/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
 +/*
 + * Gfx_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
@@ -920,10 +953,10 @@ index 0000000..e205353
 +    // queue never clears, and submissions accumulate until the guard
 +    // fires. Recover explicitly: force-end citro3d's frame and retry
 +    // once; only claim a frame when citro3d agrees there is one.
-+    CPrintF( TRANS("SAM3DS B10 beginframe-false: recovering via FrameEnd+retry\n"));
++    CPrintF( TRANS("SAM3DS B11 beginframe-false: recovering via FrameEnd+retry\n"));
 +    C3D_FrameEnd( 0);
 +    if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
-+      CPrintF( TRANS("SAM3DS B10 beginframe-false: retry failed, frame not opened\n"));
++      CPrintF( TRANS("SAM3DS B11 beginframe-false: retry failed, frame not opened\n"));
 +      return FALSE;
 +    }
 +  }
@@ -975,7 +1008,7 @@ index 0000000..e205353
 +{
 +  if( !CTR_bInFrame) return;
 +  if( CTR_ctGxSinceBegin < CTR_GX_BUDGET) return;
-+  CPrintF( TRANS("SAM3DS B10 gx-budget reset at %s (gxsub was %d)\n"),
++  CPrintF( TRANS("SAM3DS B11 gx-budget reset at %s (gxsub was %d)\n"),
 +           strSite, (int)CTR_ctGxSinceBegin);
 +  C3D_FrameEnd( 0);
 +  CTR_bInFrame = FALSE;
@@ -994,7 +1027,8 @@ index 0000000..e205353
 +  // probe sets every piece of state it depends on explicitly and
 +  // restores nothing (the next frame's draws re-emit all state via
 +  // CTR_EmitState/CTR_UploadMatrices -- see Gfx_wrapper_CTR.cpp).
-+  CTR_TestQuad();
++  // Patch 17 (Build 11): the probe at this seam is now ORIENT.
++  CTR_OrientProbe();
 +  C3D_FrameEnd( 0);
 +  CTR_GxSubmit( 2);   // command-list + display transfer (booked for the record)
 +  CTR_bInFrame = FALSE;
@@ -1006,7 +1040,7 @@ index 0000000..e205353
 +  // endframe in the menu -- DoMenu's two relocks -- and ZERO
 +  // stale-frame lines, which no longer exist as a code path).
 +  if( CTR_ctFramesEnded<=120) {
-+    CPrintF( TRANS("SAM3DS B10 endframe %d\n"), (int)CTR_ctFramesEnded);
++    CPrintF( TRANS("SAM3DS B11 endframe %d\n"), (int)CTR_ctFramesEnded);
 +  } else if( (CTR_ctFramesEnded % 300)==0) {
 +    CPrintF( TRANS("SAM3DS HB frame=%d gxsub=%d rebegins=%d\n"),
 +             (int)CTR_ctFramesEnded, (int)CTR_ctGxSinceBegin,
@@ -1220,10 +1254,10 @@ index 0000000..e205353
 +#endif // PLATFORM_3DS
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.h b/Sources/Engine/Graphics/Gfx_CTR.h
 new file mode 100644
-index 0000000..71dc6b0
+index 0000000..f1dfe32
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.h
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,110 @@
 +/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
 +/*
 + * Gfx_CTR.h -- Serious Sam New 3DS: shared declarations for the citro3d
@@ -1294,11 +1328,17 @@ index 0000000..71dc6b0
 +void CTR_GxBudgetCheck( const char *strSite);
 +// End the current frame (called from CGfxLibrary::SwapBuffers).
 +void CTR_EndFrame(void);
-+// Patch 15 (Build 9) TESTQUAD probe (defined in Gfx_wrapper_CTR.cpp,
-+// where the staging ring + texture table live): draws two self-contained
-+// identity-MVP quads. CTR_EndFrame calls it BEFORE C3D_FrameEnd, i.e.
-+// after every engine draw of the frame has been submitted.
-+void CTR_TestQuad(void);
++// Patch 15 (Build 9) TESTQUAD probe, replaced in patch 17 (Build 11)
++// by the ORIENT probe (defined in Gfx_wrapper_CTR.cpp, where the
++// staging ring + texture table live): one procedural texture drawn by
++// three quads that isolate the sampler / staging / engine-UV layers.
++// CTR_EndFrame calls it BEFORE C3D_FrameEnd, i.e. after every engine
++// draw of the frame has been submitted.
++void CTR_OrientProbe(void);
++// Patch 17 (Build 11): called by RenderScene (DrawPort_RenderScene.cpp)
++// on its first-ever entry; the next 8 wrapper draws print WORLDCLIP
++// lines (first-vertex clip position) for the level-load audit.
++void CTR_ArmWorldClip(void);
 +// Patch 16 (Build 10): establish the wrapper backend's matrix defaults
 +// (per-unit texture matrices = identity, GL's default) at context
 +// creation. Called from InitDriver_CTR's state-reset block.
@@ -1497,10 +1537,10 @@ index b9b3790..5fdd8e7 100755
    {
 diff --git a/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
 new file mode 100644
-index 0000000..ddb18ef
+index 0000000..9307b15
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
-@@ -0,0 +1,1312 @@
+@@ -0,0 +1,1629 @@
 +/*
 + * Gfx_wrapper_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
 + *
@@ -1686,7 +1726,7 @@ index 0000000..ddb18ef
 +  if( ctUnifLog<8) {
 +    ctUnifLog++;
 +    const C3D_FVec *pvMVP = &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocMVP];
-+    CPrintF( TRANS("SAM3DS B10 UNIFLOG mvp[0]=(%d,%d,%d,%d) mvp[1]=(%d,%d,%d,%d) mvp[2]=(%d,%d,%d,%d) mvp[3]=(%d,%d,%d,%d) (milli)\n"),
++    CPrintF( TRANS("SAM3DS B11 UNIFLOG mvp[0]=(%d,%d,%d,%d) mvp[1]=(%d,%d,%d,%d) mvp[2]=(%d,%d,%d,%d) mvp[3]=(%d,%d,%d,%d) (milli)\n"),
 +             (int)(pvMVP[0].x*1000), (int)(pvMVP[0].y*1000), (int)(pvMVP[0].z*1000), (int)(pvMVP[0].w*1000),
 +             (int)(pvMVP[1].x*1000), (int)(pvMVP[1].y*1000), (int)(pvMVP[1].z*1000), (int)(pvMVP[1].w*1000),
 +             (int)(pvMVP[2].x*1000), (int)(pvMVP[2].y*1000), (int)(pvMVP[2].z*1000), (int)(pvMVP[2].w*1000),
@@ -1697,7 +1737,7 @@ index 0000000..ddb18ef
 +    // (1000 on the diagonal) for the menu's draws -- through Build 9
 +    // this store held the ZERO matrix for every draw.
 +    const C3D_FVec *pvTM = &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocTexMtx];
-+    CPrintF( TRANS("SAM3DS B10 TEXMTXLOG texmtx[0]=(%d,%d,%d,%d) texmtx[1]=(%d,%d,%d,%d) texmtx[2]=(%d,%d,%d,%d) texmtx[3]=(%d,%d,%d,%d) (milli)\n"),
++    CPrintF( TRANS("SAM3DS B11 TEXMTXLOG texmtx[0]=(%d,%d,%d,%d) texmtx[1]=(%d,%d,%d,%d) texmtx[2]=(%d,%d,%d,%d) texmtx[3]=(%d,%d,%d,%d) (milli)\n"),
 +             (int)(pvTM[0].x*1000), (int)(pvTM[0].y*1000), (int)(pvTM[0].z*1000), (int)(pvTM[0].w*1000),
 +             (int)(pvTM[1].x*1000), (int)(pvTM[1].y*1000), (int)(pvTM[1].z*1000), (int)(pvTM[1].w*1000),
 +             (int)(pvTM[2].x*1000), (int)(pvTM[2].y*1000), (int)(pvTM[2].z*1000), (int)(pvTM[2].w*1000),
@@ -1901,6 +1941,18 @@ index 0000000..ddb18ef
 +  CTR_afProj[11] = fD;
 +  CTR_afProj[14] = -1.0f;
 +  CTR_bProjSet = TRUE;
++
++  // patch 17 (lane B, marker d3): one-shot frustum numbers for the
++  // first perspective setups, so the log proves the frustum the world
++  // path actually runs with (fC/fD are the GL z row; the depth fold in
++  // CTR_UploadMatrices composes on top of these).
++  static INDEX ctFrustumLog = 0;
++  if( ctFrustumLog<4) {
++    ctFrustumLog++;
++    CPrintF( TRANS("SAM3DS B11 FRUSTUM fA=%d fB=%d fC=%d fD=%d near=%d far=%d (milli)\n"),
++             (int)(fA*1000), (int)(fB*1000), (int)(fC*1000), (int)(fD*1000),
++             (int)(fNear*1000), (int)(fFar*1000));
++  }
 +}
 +
 +static void ctr_SetViewMatrix( const FLOAT *pfMatrix)
@@ -2021,6 +2073,11 @@ index 0000000..ddb18ef
 +static size_t CTR_slStageSize = 0;
 +static size_t CTR_slStageOff = 0;
 +static BOOL   CTR_bStageWarned = FALSE;
++// patch 17: rewind telemetry state (the note function is defined
++// after CTR_StageAlloc)
++static INDEX  CTR_ctStageRewinds = 0;
++static size_t CTR_slStageTotal = 0;
++static void CTR_StageNoteRewind(void);
 +
 +#define CTR_STAGE_BYTES      (8*1024*1024)
 +#define CTR_STAGE_BYTES_MIN  (2*1024*1024)
@@ -2052,12 +2109,46 @@ index 0000000..ddb18ef
 +    // ring full mid-frame: sync with the GPU, then rewind (rare; the
 +    // menu never comes close -- see design doc)
 +    C3D_FrameSync();
++    CTR_StageNoteRewind();
 +    CTR_slStageOff = 0;
 +    if( slBytes > CTR_slStageSize) return NULL;   // single draw too big
 +  }
 +  void *pv = CTR_pubStage + CTR_slStageOff;
 +  CTR_slStageOff += slBytes;
++  CTR_slStageTotal += slBytes;
 +  return pv;
++}
++
++// patch 17 (Build 11, lane-b-level-audit.md SS2/SSd): rewind telemetry +
++// combined-footprint reservation. A draw stages vertices THEN indices
++// from this ring; if the INDEX alloc rewinds, it lands on the vertices
++// staged microseconds earlier and the draw submits garbage (the world
++// path's big batches make this a certainty, not a risk). Callers that
++// stage a vertex+index pair reserve the COMBINED footprint first, so
++// any rewind happens BEFORE the pair starts, never between its halves
++// (the counters themselves are declared with the ring state above).
++static void CTR_StageNoteRewind(void)
++{
++  CTR_ctStageRewinds++;
++  if( CTR_ctStageRewinds<=8 || (CTR_ctStageRewinds % 64)==0) {
++    CPrintF( TRANS("SAM3DS B11 RING rewind #%d staged=%d total=%d\n"),
++             (int)CTR_ctStageRewinds, (int)CTR_slStageOff, (int)CTR_slStageTotal);
++  }
++}
++
++// make room for slBytes WITHOUT a rewind landing mid-sequence: if the
++// combined footprint does not fit in the ring's remaining space, sync
++// and rewind NOW (before the caller stages anything).
++static void CTR_StageEnsure( size_t slBytes)
++{
++  if( CTR_pubStage==NULL) { (void)CTR_StageAlloc( 16); }  // force ring creation
++  if( CTR_pubStage==NULL) return;
++  slBytes = (slBytes + 15) & ~size_t(15);
++  if( CTR_slStageOff + slBytes > CTR_slStageSize) {
++    C3D_FrameSync();
++    CTR_StageNoteRewind();
++    CTR_slStageOff = 0;
++  }
 +}
 +
 +/* ------------------------------------------------------------------ */
@@ -2161,13 +2252,38 @@ index 0000000..ddb18ef
 +/* the draw                                                            */
 +/* ------------------------------------------------------------------ */
 +
++// patch 17 (Build 11): WORLDCLIP state -- armed once by the first
++// RenderScene call (DrawPort_RenderScene.cpp, via CTR_ArmWorldClip),
++// the next 8 draws print their first vertex's clip position under the
++// WORLDCLIP tag, so a level load's perspective draws are provable from
++// the log (z/w must sit in (-1000, 0) milli).
++static BOOL  CTR_bWorldClipArmed = FALSE;
++static INDEX CTR_ctWorldClip = 0;
++void CTR_ArmWorldClip(void)
++{
++  if( CTR_bWorldClipArmed) return;
++  CTR_bWorldClipArmed = TRUE;
++  CTR_ctWorldClip = 0;
++  CPrintF( TRANS("SAM3DS B11 WORLDCLIP armed (first RenderScene)\n"));
++}
++
 +static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
 +{
 +  if( !CTR_bC3DInit || !CTR_bInFrame) return;
 +  if( CTR_pvtxArray==NULL || GFX_ctVertices<=0 || ctElem<=0) return;
 +  _pGfx->gl_ctTotalTriangles += ctElem/3;   // for profiling (as OGL)
 +
++  // patch 17 (lane B, B3): the GX budget check used to sit between
++  // staging and submit, where its force-cycle could split a staged
++  // batch; it now runs BEFORE any staging.
++  CTR_GxBudgetCheck( "draw");
++
 +  const INDEX ctVtx = GFX_ctVertices;
++  // patch 17 (lane B, B2): index count is known up front -- reserve
++  // the COMBINED vertex+index footprint so a ring rewind can never
++  // land between the two staging allocs and overwrite live vertices.
++  const INDEX ctIdx = (pidx==NULL) ? (ctVtx/4)*6 : ctElem;
++  CTR_StageEnsure( sizeof(CTRVtx) * ctVtx + sizeof(INDEX_T) * ctIdx);
 +
 +  // stage vertices (expanded to the shader's interleaved layout)
 +  CTRVtx *pvStage = (CTRVtx*)CTR_StageAlloc( sizeof(CTRVtx) * ctVtx);
@@ -2196,8 +2312,8 @@ index 0000000..ddb18ef
 +  GSPGPU_FlushDataCache( pvStage, sizeof(CTRVtx) * ctVtx);
 +
 +  // stage indices (NULL source = GL_QUADS: expand 4 verts -> 2 triangles
-+  // with the engine's own quad index pattern from _aiCommonQuads)
-+  const INDEX ctIdx = (pidx==NULL) ? (ctVtx/4)*6 : ctElem;
++  // with the engine's own quad index pattern from _aiCommonQuads;
++  // ctIdx was computed before staging -- see the B2 reserve above)
 +  INDEX_T *pidxStage = (INDEX_T*)CTR_StageAlloc( sizeof(INDEX_T) * ctIdx);
 +  if( pidxStage==NULL) return;
 +  if( pidx!=NULL) {
@@ -2234,8 +2350,11 @@ index 0000000..ddb18ef
 +  // Build 7 prediction for this log was z/w = +1000 (clipped);
 +  // Build 8 must show z/w = -1000 for the menu's z=0 vertices.
 +  static INDEX ctClipLog = 0;
-+  if( ctClipLog<32) {
-+    ctClipLog++;
++  const BOOL bLogClip  = (ctClipLog<32);
++  const BOOL bLogWorld = (CTR_bWorldClipArmed && CTR_ctWorldClip<8);
++  if( bLogClip || bLogWorld) {
++    if( bLogClip)  ctClipLog++;
++    if( bLogWorld) CTR_ctWorldClip++;
 +    FLOAT afMVP[16];
 +    CTR_MtxMultiply( afMVP, CTR_afProj, CTR_afView);
 +    const FLOAT fA =  (GFX_fMaxDepthRange - GFX_fMinDepthRange) * 0.5f;
@@ -2247,15 +2366,30 @@ index 0000000..ddb18ef
 +                     + fB*(afMVP[3*4+0]*v0.x + afMVP[3*4+1]*v0.y + afMVP[3*4+2]*v0.z + afMVP[3*4+3]);
 +    const FLOAT fCw =  afMVP[3*4+0]*v0.x + afMVP[3*4+1]*v0.y + afMVP[3*4+2]*v0.z + afMVP[3*4+3];
 +    CTRTexObj *ptxLog = CTR_apBoundTex[0];
-+    CPrintF( TRANS("SAM3DS B10 CLIPLOG tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
-+             (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
-+             (int)(ptxLog!=NULL && ptxLog->bAllocated),
-+             (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
-+             (int)(v0.x*1000), (int)(v0.y*1000), (int)(v0.z*1000),
-+             (int)(fCx*1000), (int)(fCy*1000), (int)(fCz*1000), (int)(fCw*1000),
-+             (int)((fCw!=0.0f ? fCz/fCw : 0.0f)*1000));
++    if( bLogClip) {
++      CPrintF( TRANS("SAM3DS B11 CLIPLOG tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
++               (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
++               (int)(ptxLog!=NULL && ptxLog->bAllocated),
++               (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
++               (int)(v0.x*1000), (int)(v0.y*1000), (int)(v0.z*1000),
++               (int)(fCx*1000), (int)(fCy*1000), (int)(fCz*1000), (int)(fCw*1000),
++               (int)((fCw!=0.0f ? fCz/fCw : 0.0f)*1000));
++    }
++    if( bLogWorld) {
++      // patch 17: same numbers under the WORLDCLIP tag for the first
++      // draws after the first RenderScene (level geometry): a
++      // perspective vertex must show z/w in (-1000, 0).
++      CPrintF( TRANS("SAM3DS B11 WORLDCLIP tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
++               (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
++               (int)(ptxLog!=NULL && ptxLog->bAllocated),
++               (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
++               (int)(v0.x*1000), (int)(v0.y*1000), (int)(v0.z*1000),
++               (int)(fCx*1000), (int)(fCy*1000), (int)(fCz*1000), (int)(fCw*1000),
++               (int)((fCw!=0.0f ? fCz/fCw : 0.0f)*1000));
++    }
 +  }
-+  CTR_GxBudgetCheck( "draw");
++  // (patch 17: the GX budget check that used to sit here moved to the
++  // top of this function -- lane B item B3)
 +  C3D_DrawElements( GPU_TRIANGLES, ctIdx, C3D_UNSIGNED_SHORT, pidxStage);
 +
 +  // patch 10/F2: serialise the first draw submission of the first
@@ -2293,6 +2427,17 @@ index 0000000..ddb18ef
 +// swizzle one linear level (pixStageW x pixStageH RGBA8, both multiples
 +// of 8) into PICA tiled layout; slDst is citro3d's authoritative level
 +// size and bounds the tile count
++//
++// Patch 17 (Build 11, lane-a-mirror-inquest.md SS3): ROW REVERSAL. PICA's
++// tiled layout is sampled with tiled row 0 at the FAR end of the t axis
++// (Citra's founding rasterizer commit: "Textures seem to be laid out
++// flipped vertically"); SE's source buffers are top-first (row 0 = image
++// top, t=0 at the screen-top vertex), so the source row must be reversed
++// at BOTH granularities (tile row and within-tile row) while tiling --
++// a full row reversal of the level: dest row r takes source row
++// (pixStageH-1-r). Engine UVs are NOT touched; the fix belongs in the
++// upload layout, exactly where SE's top-first convention diverges from
++// the GL-bottom-first convention JK's identical swizzle is correct for.
 +static void CTR_SwizzleLevel( UBYTE *pubDst, size_t slDst, const UBYTE *pubSrcLin,
 +                              PIX pixStageW, PIX pixStageH)
 +{
@@ -2300,15 +2445,17 @@ index 0000000..ddb18ef
 +  memset( pubDst, 0, slDst);
 +  const size_t ctTiles = slDst / slTile;
 +  const PIX ctTilesX = pixStageW/8;
++  const PIX ctTilesY = pixStageH/8;
 +  for( size_t t=0; t<ctTiles; t++) {
 +    const PIX tx = (PIX)(t % ctTilesX);
 +    const PIX ty = (PIX)(t / ctTilesX);
-+    if( ty >= pixStageH/8) break;
++    if( ty >= ctTilesY) break;
++    const PIX sty = ctTilesY-1 - ty;            // tile rows bottom-up
 +    UBYTE *pubTile = pubDst + t*slTile;
 +    for( INDEX y=0; y<8; y++) {
 +      for( INDEX x=0; x<8; x++) {
 +        memcpy( pubTile + CTR_MortonIndex(x, y)*4,
-+                pubSrcLin + ((ty*8+y)*pixStageW + (tx*8+x))*4, 4);
++                pubSrcLin + ((sty*8 + (7-y))*pixStageW + (tx*8+x))*4, 4);
 +      }
 +    }
 +  }
@@ -2364,6 +2511,9 @@ index 0000000..ddb18ef
 +// the caller has just set explicitly.
 +static void CTR_TestQuadDraw( const CTRVtx *pavQuad, BOOL bTextured, CTRTexObj *ptx)
 +{
++  // patch 17 (lane B, B2): reserve the combined vertex+index footprint
++  // first -- the same split-alloc rewind hazard as ctr_DrawElements.
++  CTR_StageEnsure( sizeof(CTRVtx) * 4 + sizeof(INDEX_T) * 6);
 +  CTRVtx *pvStage = (CTRVtx*)CTR_StageAlloc( sizeof(CTRVtx) * 4);
 +  if( pvStage==NULL) return;
 +  memcpy( pvStage, pavQuad, sizeof(CTRVtx) * 4);
@@ -2414,60 +2564,234 @@ index 0000000..ddb18ef
 +  CTR_GxSubmit( 1);
 +}
 +
-+void CTR_TestQuad(void)
++/* ------------------------------------------------------------------ */
++/* patch 17 (Build 11) ORIENT probe -- replaces TESTQUAD. Design:     */
++/* lane-a-mirror-inquest.md SS6/SS7. ONE procedural 64x64 texture     */
++/* (quadrants TL red / TR green / BL blue / BR white, a black right-  */
++/* pointing arrow in the top half, a black F in the bottom half --    */
++/* every axis transform of it is distinguishable at a glance),        */
++/* uploaded through the production seam (generate -> set -> upload),  */
++/* drawn by THREE quads that add one pipeline layer each:             */
++/*   Q1 sampler only (direct C3D, identity uniforms, hard UVs)        */
++/*   Q2 + wrapper staging (ctr_DrawElements, TESTQUAD UV assignment)  */
++/*   Q3 + engine UV generation (PutTexture's assignment + 0.25px      */
++/*      inset, replicated at the wrapper seam -- a live CDrawPort is  */
++/*      not safely reachable at the EndFrame seam; DrawPort.cpp's     */
++/*      fill itself was audited GL-standard in the inquest SS1c)      */
++/* A correct pipeline shows all three quads identically: TL red, TR   */
++/* green, BL blue, BR white, arrow pointing right, F upright. Any     */
++/* flip names its layer via the inquest's outcome table. Runs for     */
++/* the first ~120 frames, at the same EndFrame seam TESTQUAD used.    */
++/* ------------------------------------------------------------------ */
++
++static ULONG  CTR_ulOrientTexName = 0;    // registry name (0 = not built)
++static ULONG *CTR_pulOrientData = NULL;   // source buffer incl. mip chain
++static BOOL   CTR_bOrientReady = FALSE;
++
++// defined further down (the texture section); the probe builds its
++// texture through it.
++static void ctr_GenerateTexture( ULONG &ulTexObject);
++
++static ULONG CTR_OrientCRC32( const UBYTE *pubData, size_t slLen)
++{
++  ULONG ulCRC = 0xFFFFFFFF;
++  for( size_t i=0; i<slLen; i++) {
++    ulCRC ^= pubData[i];
++    for( INDEX k=0; k<8; k++) {
++      ulCRC = (ulCRC & 1) ? ((ulCRC >> 1) ^ 0xEDB88320) : (ulCRC >> 1);
++    }
++  }
++  return ulCRC ^ 0xFFFFFFFF;
++}
++
++// one texel of the procedural pattern, image coords (x right, y down,
++// row 0 = top -- SE's top-first source convention). Bytes R,G,B,A.
++static void CTR_OrientTexel( INDEX x, INDEX y, UBYTE *pubRGBA)
++{
++  // quadrant base
++  UBYTE ubR = 255, ubG = 255, ubB = 255;                    // BR white
++  if( x<32 && y<32)      { ubR = 255; ubG = 0;   ubB = 0;   }  // TL red
++  else if( x>=32 && y<32)  { ubR = 0;   ubG = 255; ubB = 0;   }  // TR green
++  else if( x<32 && y>=32)  { ubR = 0;   ubG = 0;   ubB = 255; }  // BL blue
++  // arrow (top half): shaft + triangular head, black
++  BOOL bMark = FALSE;
++  if( y>=13 && y<18 && x>=6 && x<44) bMark = TRUE;              // shaft
++  if( x>=44 && x<56) {
++    const INDEX iHH = (56-x)*2/3;
++    if( y>=15-iHH && y<=15+iHH) bMark = TRUE;                   // head
++  }
++  // F (bottom half): vertical bar + top bar + middle bar, black
++  if( x>=40 && x<44 && y>=36 && y<60) bMark = TRUE;
++  if( x>=40 && x<58 && y>=36 && y<40) bMark = TRUE;
++  if( x>=40 && x<54 && y>=46 && y<49) bMark = TRUE;
++  if( bMark) { ubR = 0; ubG = 0; ubB = 0; }
++  pubRGBA[0] = ubR; pubRGBA[1] = ubG; pubRGBA[2] = ubB; pubRGBA[3] = 255;
++}
++
++static void CTR_BuildOrientTexture(void)
++{
++  // source buffer with the full mip chain (64..1), texels concatenated
++  // level by level -- the layout UploadTexture_CTR walks.
++  const INDEX ctTexels = 64*64 + 32*32 + 16*16 + 8*8 + 4*4 + 2*2 + 1;
++  CTR_pulOrientData = (ULONG*)malloc( (size_t)ctTexels * 4);
++  if( CTR_pulOrientData==NULL) return;
++  UBYTE *pubAll = (UBYTE*)CTR_pulOrientData;
++  for( INDEX y=0; y<64; y++) {
++    for( INDEX x=0; x<64; x++) {
++      CTR_OrientTexel( x, y, pubAll + ((size_t)y*64 + x)*4);
++    }
++  }
++  // box-downsample each level from the previous ((sum+2)/4 per channel)
++  size_t slOffPrev = 0;
++  for( INDEX iSize=64; iSize>1; iSize/=2) {
++    const INDEX iHalf = iSize/2;
++    const size_t slOffCur = slOffPrev + (size_t)iSize*iSize*4;
++    for( INDEX y=0; y<iHalf; y++) {
++      for( INDEX x=0; x<iHalf; x++) {
++        for( INDEX c=0; c<4; c++) {
++          const INDEX iSum =
++              pubAll[slOffPrev + ((size_t)(2*y  )*iSize + 2*x  )*4 + c]
++            + pubAll[slOffPrev + ((size_t)(2*y  )*iSize + 2*x+1)*4 + c]
++            + pubAll[slOffPrev + ((size_t)(2*y+1)*iSize + 2*x  )*4 + c]
++            + pubAll[slOffPrev + ((size_t)(2*y+1)*iSize + 2*x+1)*4 + c];
++          pubAll[slOffCur + ((size_t)y*iHalf + x)*4 + c] = (UBYTE)((iSum+2)/4);
++        }
++      }
++    }
++    slOffPrev = slOffCur;
++  }
++
++  // production seam: generate a registry name, bind it, upload.
++  ULONG ulName = 0;
++  ctr_GenerateTexture( ulName);
++  if( ulName==0) return;
++  CTR_ulOrientTexName = ulName;   // arms the ORIENT src/stg upload hook
++  GFX_iActiveTexUnit = 0;
++  CTexParams tpLocal = _tpGlobal[0];
++  tpLocal.tp_bSingleMipmap = FALSE;   // we provide the full chain
++  CTR_SetTexture( ulName, tpLocal);
++  // (format: CTR_TF_RGBA8 is the value TS.ts_tfRGBA8 carries under
++  // GAT_CTR -- DetermineSupportedTextureFormats fills it from these)
++  UploadTexture_CTR( CTR_pulOrientData, 64, 64, CTR_TF_RGBA8, FALSE);
++
++  CTRTexObj *ptx = CTR_FindTex( ulName);
++  if( ptx==NULL || !ptx->bAllocated) { CTR_ulOrientTexName = 0; return; }
++  CTR_bOrientReady = TRUE;
++  CPrintF( TRANS("SAM3DS B11 ORIENT tex=%u size=64x64 crc=%08x\n"),
++           (unsigned)ulName,
++           (unsigned)CTR_OrientCRC32( pubAll, 64*64*4));
++}
++
++// ORIENTLOG item 3: the four staged vertices of one probe quad
++// (milli-integers), first 4 probe frames only.
++static void CTR_OrientDrawLog( INDEX iQuad, const CTRVtx *pavQuad)
++{
++  for( INDEX i=0; i<4; i++) {
++    CPrintF( TRANS("SAM3DS B11 ORIENTDRAW q=%d v%d pos=(%d,%d,%d) uv=(%d,%d) tex=%u\n"),
++             (int)iQuad, (int)i,
++             (int)(pavQuad[i].x*1000), (int)(pavQuad[i].y*1000), (int)(pavQuad[i].z*1000),
++             (int)(pavQuad[i].s*1000), (int)(pavQuad[i].t*1000),
++             (unsigned)CTR_ulOrientTexName);
++  }
++}
++
++void CTR_OrientProbe(void)
 +{
 +  if( !CTR_bC3DInit || !CTR_bInFrame) return;
-+  static INDEX ctTestQuadFrames = 0;
-+  if( ctTestQuadFrames>=120) return;
-+  ctTestQuadFrames++;
++  static INDEX ctOrientFrames = 0;
++  if( ctOrientFrames>=120) return;
++  ctOrientFrames++;
 +
-+  // quad 1: untextured MAGENTA, centre-right -- deliberately clear of
-+  // the top-left artifact. z=-0.5 is mid-range in PICA clip z [-1,0].
-+  static const CTRVtx avMagenta[4] = {
-+    { 0.1f, -0.3f, -0.5f,   0,0,0,1,   1,0,1,1 },
-+    { 0.8f, -0.3f, -0.5f,   0,0,0,1,   1,0,1,1 },
-+    { 0.8f,  0.4f, -0.5f,   0,0,0,1,   1,0,1,1 },
-+    { 0.1f,  0.4f, -0.5f,   0,0,0,1,   1,0,1,1 },
-+  };
-+  CTR_TestQuadDraw( avMagenta, FALSE, NULL);
-+
-+  // quad 2: TEXTURED, centre-left, same identity MVP, TEV MODULATE,
-+  // white primary colour (texture shows as-is), full 0..1 texcoords.
-+  // Texture source (patch 16, Build 10): the texture bound on unit 0
-+  // if it is allocated; otherwise the FIRST ALLOCATED entry in the
-+  // backend registry, resolved explicitly through the registry (the
-+  // Build 9 version fell back to texture NAME 1, which does not exist
-+  // yet in the first frames -- the probe was skipped exactly when the
-+  // menu's first textures were being created, and later sampled
-+  // whatever happened to be bound last).
-+  CTRTexObj *ptx = CTR_apBoundTex[0];
++  if( !CTR_bOrientReady) CTR_BuildOrientTexture();
++  CTRTexObj *ptx = CTR_bOrientReady ? CTR_FindTex( CTR_ulOrientTexName) : NULL;
 +  if( ptx==NULL || !ptx->bAllocated) {
-+    ptx = NULL;
-+    for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
-+      if( CTR_aTex[i].ulName!=0 && CTR_aTex[i].bAllocated) { ptx = &CTR_aTex[i]; break; }
-+    }
++    CPrintF( TRANS("SAM3DS B11 ORIENT frame=%d quads=0 tex=%u\n"),
++             (int)ctOrientFrames, (unsigned)CTR_ulOrientTexName);
++    return;
 +  }
-+  const BOOL bTexDrawn = (ptx!=NULL && ptx->bAllocated);
-+  if( bTexDrawn) {
-+    static const CTRVtx avTextured[4] = {
-+      { -0.8f, -0.3f, -0.5f,   0,0,0,1,   1,1,1,1 },
-+      { -0.1f, -0.3f, -0.5f,   1,0,0,1,   1,1,1,1 },
-+      { -0.1f,  0.4f, -0.5f,   1,1,0,1,   1,1,1,1 },
-+      { -0.8f,  0.4f, -0.5f,   0,1,0,1,   1,1,1,1 },
-+    };
-+    CTR_TestQuadDraw( avTextured, TRUE, ptx);
++  const BOOL bLogDraws = (ctOrientFrames<=4);
++
++  // Q1 -- sampler only: direct C3D via the TESTQUAD draw helper,
++  // identity MVP + identity texmtx, hard-coded UVs (0,0),(1,0),
++  // (1,1),(0,1) in TESTQUAD's vertex order.
++  static const CTRVtx avQ1[4] = {
++    { -0.95f, -0.35f, -0.5f,   0,0,0,1,   1,1,1,1 },
++    { -0.38f, -0.35f, -0.5f,   1,0,0,1,   1,1,1,1 },
++    { -0.38f,  0.45f, -0.5f,   1,1,0,1,   1,1,1,1 },
++    { -0.95f,  0.45f, -0.5f,   0,1,0,1,   1,1,1,1 },
++  };
++  CTR_TestQuadDraw( avQ1, TRUE, ptx);
++  if( bLogDraws) CTR_OrientDrawLog( 1, avQ1);
++
++  // Q2/Q3 -- through the wrapper: bind the probe texture on unit 0
++  // via the backend's own set-texture seam, texture on, white arrays.
++  GFX_iActiveTexUnit = 0;
++  CTexParams tpLocal = _tpGlobal[0];
++  CTR_SetTexture( CTR_ulOrientTexName, tpLocal);
++  ctr_EnableTexture();
++
++  static GFXVertex4 avVtx[4];
++  static GFXTexCoord avTex[4];
++  static GFXColor avCol[4];
++  for( INDEX i=0; i<4; i++) avCol[i] = GFXColor( (COLOR)0xFFFFFFFF);
++
++  // Q2 -- wrapper staging, TESTQUAD's UV assignment (starting at the
++  // screen top-left, clockwise), drawport pixel coords.
++  avVtx[0].x = 150; avVtx[0].y = 75;  avVtx[0].z = 0;
++  avVtx[1].x = 215; avVtx[1].y = 75;  avVtx[1].z = 0;
++  avVtx[2].x = 215; avVtx[2].y = 155; avVtx[2].z = 0;
++  avVtx[3].x = 150; avVtx[3].y = 155; avVtx[3].z = 0;
++  avTex[0].uv.u = 0; avTex[0].uv.v = 0;
++  avTex[1].uv.u = 1; avTex[1].uv.v = 0;
++  avTex[2].uv.u = 1; avTex[2].uv.v = 1;
++  avTex[3].uv.u = 0; avTex[3].uv.v = 1;
++  ctr_SetVertexArray( avVtx, 4);
++  ctr_SetTexCoordArray( avTex, FALSE);
++  ctr_SetColorArray( avCol);
++  ctr_DrawElements( 6, NULL);
++  if( bLogDraws) {
++    CTRVtx avLog[4];
++    for( INDEX i=0; i<4; i++) {
++      avLog[i].x = avVtx[i].x; avLog[i].y = avVtx[i].y; avLog[i].z = avVtx[i].z;
++      avLog[i].s = avTex[i].uv.u; avLog[i].t = avTex[i].uv.v;
++      avLog[i].r = 0; avLog[i].q = 1;
++      avLog[i].cr = avLog[i].cg = avLog[i].cb = avLog[i].ca = 1;
++    }
++    CTR_OrientDrawLog( 2, avLog);
 +  }
 +
-+  if( ctTestQuadFrames<=10) {
-+    if( bTexDrawn) {
-+      CPrintF( TRANS("SAM3DS B10 TESTQUAD drawn (magenta untextured + textured tex=%u)\n"),
-+               (unsigned)ptx->ulName);
-+    } else {
-+      CPrintF( TRANS("SAM3DS B10 TESTQUAD drawn (magenta untextured + textured-skipped: %s)\n"),
-+               (ptx==NULL) ? "no allocated texture in registry yet"
-+                           : "texture object not allocated");
++  // Q3 -- engine UV generation: CDrawPort::PutTexture's assignment
++  // (DrawPort.cpp: v0=(U0,V0) top-left, v1=(U0,V1) bottom-left,
++  // v2=(U1,V1) bottom-right, v3=(U1,V0) top-right) WITH its 0.25px
++  // inset for full textures (0.25/64), replicated at this seam.
++  const FLOAT fIn = 0.25f/64.0f;
++  avVtx[0].x = 235; avVtx[0].y = 75;  avVtx[0].z = 0;
++  avVtx[1].x = 235; avVtx[1].y = 155; avVtx[1].z = 0;
++  avVtx[2].x = 300; avVtx[2].y = 155; avVtx[2].z = 0;
++  avVtx[3].x = 300; avVtx[3].y = 75;  avVtx[3].z = 0;
++  avTex[0].uv.u = fIn;       avTex[0].uv.v = fIn;
++  avTex[1].uv.u = fIn;       avTex[1].uv.v = 1-fIn;
++  avTex[2].uv.u = 1-fIn;     avTex[2].uv.v = 1-fIn;
++  avTex[3].uv.u = 1-fIn;     avTex[3].uv.v = fIn;
++  ctr_SetVertexArray( avVtx, 4);
++  ctr_SetTexCoordArray( avTex, FALSE);
++  ctr_SetColorArray( avCol);
++  ctr_DrawElements( 6, NULL);
++  if( bLogDraws) {
++    CTRVtx avLog[4];
++    for( INDEX i=0; i<4; i++) {
++      avLog[i].x = avVtx[i].x; avLog[i].y = avVtx[i].y; avLog[i].z = avVtx[i].z;
++      avLog[i].s = avTex[i].uv.u; avLog[i].t = avTex[i].uv.v;
++      avLog[i].r = 0; avLog[i].q = 1;
++      avLog[i].cr = avLog[i].cg = avLog[i].cb = avLog[i].ca = 1;
 +    }
++    CTR_OrientDrawLog( 3, avLog);
 +  }
++
++  // ORIENTLOG item 4: per-frame heartbeat -- a quad missing from the
++  // photo is distinguishable from a draw missing from the log.
++  CPrintF( TRANS("SAM3DS B11 ORIENT frame=%d quads=3 tex=%u\n"),
++           (int)ctOrientFrames, (unsigned)CTR_ulOrientTexName);
 +}
 +
 +static void ctr_GenerateTexture( ULONG &ulTexObject)
@@ -2484,7 +2808,7 @@ index 0000000..ddb18ef
 +  static INDEX ctB7GenLogged = 0;
 +  if( ctB7GenLogged<40) {
 +    ctB7GenLogged++;
-+    CPrintF( TRANS("SAM3DS B10 texgen name=%u\n"), (unsigned)ulTexObject);
++    CPrintF( TRANS("SAM3DS B11 texgen name=%u\n"), (unsigned)ulTexObject);
 +  }
 +}
 +
@@ -2535,7 +2859,7 @@ index 0000000..ddb18ef
 +  if( pulTexture==NULL || pixWidth<=0 || pixHeight<=0) {
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B10 upload dropped: bad source (data=%p %dx%d)\n"),
++      CPrintF( TRANS("SAM3DS B11 upload dropped: bad source (data=%p %dx%d)\n"),
 +               (void*)pulTexture, (int)pixWidth, (int)pixHeight);
 +    }
 +    return;
@@ -2547,7 +2871,7 @@ index 0000000..ddb18ef
 +    // backend would upload into texture 0, i.e. nowhere, too)
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B10 upload dropped: nothing bound on unit %d\n"),
++      CPrintF( TRANS("SAM3DS B11 upload dropped: nothing bound on unit %d\n"),
 +               (int)GFX_iActiveTexUnit);
 +    }
 +    return;
@@ -2659,6 +2983,39 @@ index 0000000..ddb18ef
 +    }
 +    memset( pubStage + slLevel, 0xA5, 64);
 +    CTR_SwizzleLevel( pubStage, slLevel, pubLin, pixLW, pixLH);
++    // patch 17 (ORIENTLOG item 2): when the ORIENT probe texture's
++    // level 0 goes through, read the four corner texels back from the
++    // SOURCE (linear, pre-swizzle) and the STAGED (post-swizzle)
++    // buffers and print both. Any permutation of the staged corners
++    // relative to the source corners IS the data-layout transform,
++    // named in numbers before any photo is taken. Staged texel bytes
++    // are A,B,G,R; both lines print (r,g,b,a).
++    if( iLevel==0 && CTR_ulOrientTexName!=0 && ptx->ulName==CTR_ulOrientTexName) {
++      const PIX pixCX[4] = { 0, pixLW-1, 0, pixLW-1 };
++      const PIX pixCY[4] = { 0, 0, pixLH-1, pixLH-1 };
++      INDEX aiSrc[4][4], aiStg[4][4];
++      for( INDEX iC=0; iC<4; iC++) {
++        const UBYTE *pubS = pubLin + ((size_t)pixCY[iC]*pixLW + pixCX[iC])*4;
++        aiSrc[iC][0] = pubS[3]; aiSrc[iC][1] = pubS[2];
++        aiSrc[iC][2] = pubS[1]; aiSrc[iC][3] = pubS[0];
++        const PIX pixTX = pixCX[iC]/8, pixTY = pixCY[iC]/8;
++        const size_t slT = ((size_t)pixTY * (pixLW/8) + pixTX) * 256
++                         + CTR_MortonIndex( pixCX[iC]%8, pixCY[iC]%8) * 4;
++        const UBYTE *pubT = pubStage + slT;
++        aiStg[iC][0] = pubT[3]; aiStg[iC][1] = pubT[2];
++        aiStg[iC][2] = pubT[1]; aiStg[iC][3] = pubT[0];
++      }
++      CPrintF( TRANS("SAM3DS B11 ORIENT src TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
++               aiSrc[0][0], aiSrc[0][1], aiSrc[0][2], aiSrc[0][3],
++               aiSrc[1][0], aiSrc[1][1], aiSrc[1][2], aiSrc[1][3],
++               aiSrc[2][0], aiSrc[2][1], aiSrc[2][2], aiSrc[2][3],
++               aiSrc[3][0], aiSrc[3][1], aiSrc[3][2], aiSrc[3][3]);
++      CPrintF( TRANS("SAM3DS B11 ORIENT stg TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
++               aiStg[0][0], aiStg[0][1], aiStg[0][2], aiStg[0][3],
++               aiStg[1][0], aiStg[1][1], aiStg[1][2], aiStg[1][3],
++               aiStg[2][0], aiStg[2][1], aiStg[2][2], aiStg[2][3],
++               aiStg[3][0], aiStg[3][1], aiStg[3][2], aiStg[3][3]);
++    }
 +    free( pubLin);
 +    BOOL bCanaryOK = TRUE;
 +    for( INDEX iCanary=0; iCanary<64; iCanary++) {
@@ -2757,7 +3114,7 @@ index 0000000..ddb18ef
 +  static INDEX ctB7BindBad = 0;
 +  if( CTR_apBoundTex[GFX_iActiveTexUnit]==NULL && ctB7BindBad<40) {
 +    ctB7BindBad++;
-+    CPrintF( TRANS("SAM3DS B10 bind unresolved tex name=%u (unit %d)\n"),
++    CPrintF( TRANS("SAM3DS B11 bind unresolved tex name=%u (unit %d)\n"),
 +             (unsigned)ulTexObject, (int)GFX_iActiveTexUnit);
 +  }
 +  MimicTexParams_CTR( tpLocal);
@@ -3152,9 +3509,57 @@ index ee781d3..3c76f26 100755
        int gt_radius, lt_nradius;
        __asm__ __volatile__ (
          "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
+diff --git a/Sources/Engine/World/WorldIO.cpp b/Sources/Engine/World/WorldIO.cpp
+index 19a3722..a5e8bc6 100644
+--- a/Sources/Engine/World/WorldIO.cpp
++++ b/Sources/Engine/World/WorldIO.cpp
+@@ -15,6 +15,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ 
+ #include <Engine/StdH.h>
+ 
++#include <Engine/Base/Console.h>   // SAM3DS patch 17: CPrintF for the LOAD markers
+ #include <Engine/Base/Stream.h>
+ #include <Engine/Math/Float.h>
+ #include <Engine/World/World.h>
+@@ -63,6 +64,12 @@ void CWorld::Save_t(const CTFileName &fnmWorld) // throw char *
+  */
+ void CWorld::Load_t(const CTFileName &fnmWorld) // throw char *
+ {
++  // SAM3DS patch 17 (Build 11, lane-b-level-audit.md marker d1): LOAD
++  // brackets -- a New Game attempt must be provable from the log
++  // whichever way it ends (success below, throw -> LOAD FAILED).
++  CPrintF( TRANS("SAM3DS B11 LOAD begin world=%s\n"), (const char *)fnmWorld);
++  try {
++
+   // remember the file
+   wo_fnmFileName = fnmWorld;
+   // open the file
+@@ -92,6 +99,13 @@ void CWorld::Load_t(const CTFileName &fnmWorld) // throw char *
+     Save_t(fnmWorld);
+     CallProgressHook_t(1.0f);
+   }
++
++  CPrintF( TRANS("SAM3DS B11 LOAD state done / game on\n"));
++
++  } catch (char *strError) {
++    CPrintF( TRANS("SAM3DS B11 LOAD FAILED: %s\n"), strError);
++    throw;
++  }
+ }
+ 
+ /*
+@@ -141,6 +155,8 @@ void CWorld::Read_t(CTStream *pistrm) // throw char *
+   pistrm->ExpectID_t("WRLD"); // 'world'
+   // read the world brushes from the file
+   ReadBrushes_t(pistrm);
++  // SAM3DS patch 17: brushes are in (the memory-risk phase is past)
++  CPrintF( TRANS("SAM3DS B11 LOAD brushes done\n"));
+   // read current world state from the file
+   ReadState_t(pistrm);
+   pistrm->ExpectID_t("WEND"); // 'world end'
 diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
 new file mode 100644
-index 0000000..8b117dd
+index 0000000..8134ba4
 --- /dev/null
 +++ b/Sources/SeriousSam/BootMark3DS.cpp
 @@ -0,0 +1,112 @@
@@ -3195,7 +3600,7 @@ index 0000000..8b117dd
 +
 +void Sam3dsDeathLog(const char *strLine)
 +{
-+  FILE *f = fopen("sdmc:/sam3ds/build10.log", "a");
++  FILE *f = fopen("sdmc:/sam3ds/build11.log", "a");
 +  if (f == NULL) return;
 +  fputs(strLine, f);
 +  fflush(f);
@@ -3227,7 +3632,7 @@ index 0000000..8b117dd
 +}
 +
 +/* Strong override of newlib's __assert_func (a weak symbol there):
-+ * name the assertion in build10.log, then take the stock abort path.
++ * name the assertion in build11.log, then take the stock abort path.
 + * Verified to win at link time via nm on the Build 4 ELF (see
 + * phase2/work-log.md); the fallback would be -Wl,--wrap=__assert_func. */
 +extern "C" void __assert_func(const char *file, int line,
@@ -3320,7 +3725,7 @@ index 78b7ce6..4c3f2fb 100644
    SE_UpdateWindowHandle( _hwndMain);
    _pixLastSizeI = pixSizeI;
 diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
-index 35cf583..ba96804 100755
+index 35cf583..222f673 100755
 --- a/Sources/SeriousSam/SeriousSam.cpp
 +++ b/Sources/SeriousSam/SeriousSam.cpp
 @@ -28,10 +28,21 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
@@ -3450,8 +3855,8 @@ index 35cf583..ba96804 100755
 +  // raw relative opens that bypass the stream layer (splash.bmp, ...).
 +  chdir("sdmc:/sam3ds/data");
 +  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
-+  // i.e. sdmc:/sam3ds/build10.log with the 3DS user dir.
-+  _strLogFile = "build10";
++  // i.e. sdmc:/sam3ds/build11.log with the 3DS user dir.
++  _strLogFile = "build11";
 +#endif
 +
  #ifdef PLATFORM_UNIX
@@ -3633,7 +4038,7 @@ index 35cf583..ba96804 100755
 +    if( !bMenuActive && _gmRunningGameMode==GM_NONE
 +        && (_pGame->gm_csConsoleState==CS_OFF || _pGame->gm_csConsoleState==CS_TURNINGOFF)) {
 +      StartMenus();
-+      CPrintF( TRANS("SAM3DS B10 menus started (per-frame gate)\n"));
++      CPrintF( TRANS("SAM3DS B11 menus started (per-frame gate)\n"));
 +    }
 +#endif
      // notify game whether menu is active
@@ -3652,7 +4057,7 @@ index 35cf583..ba96804 100755
  int main(int argc, char **argv)
  {
 +  SAM3DS_BOOTMARK("M1-main");
-+  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build10.log
++  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build11.log
    #ifdef BETAEXPIRE
      // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
      check_beta();
@@ -3721,7 +4126,7 @@ index 35cf583..ba96804 100755
 +    // SAM3DS (patch 12): a NULL vp_hWnd makes CViewPort::SwapBuffers()
 +    // a no-op and silently kills frame pairing (Builds 3-5). Print the
 +    // handles so the state is on record in every future log.
-+    CPrintF( TRANS("SAM3DS B10 canvas: hwndMain=%p vp_hWnd=%p\n"),
++    CPrintF( TRANS("SAM3DS B11 canvas: hwndMain=%p vp_hWnd=%p\n"),
 +             (void*)_hwndMain,
 +             (pvpViewPort!=NULL) ? (void*)pvpViewPort->vp_hWnd : NULL);
 +#endif
