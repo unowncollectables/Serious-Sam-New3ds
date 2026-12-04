@@ -661,3 +661,101 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   and Build 16 joins the same morning queue. No push
   attempted, sync record not advanced.
 - Awaiting Nate's hardware verdict on Build 16.
+- Build 17 (patch 23, night shift): game-on OOM forensics +
+  convicted fix. Audit (night-shift/gameon-alloc-audit.md):
+  the unsized "Not enough memory!" is the C++ new-handler's
+  string (Memory.cpp:70) -- the failing allocation went
+  through operator new, not AllocMemory. Instrumentation:
+  operator new/new[] interposed in Memory.cpp (weak-symbol
+  override, verified T in ELF), ALLOCFAIL report (size,
+  caller, sbrk watermark, mallinfo, REGWINDOW live, big-
+  alloc ring) at all failure sites, Sam3DSStage markers
+  S0/S1/S3/S4/S5/S6 across the game-on path. First
+  instrumented Azahar run named it in one shot: operator
+  new[] size=134217728 (128 MiB) caller=CTMemoryStream::
+  CTMemoryStream, stage S3->S4, Azahar heap arena only
+  25.4 MB. Root cause: _ulMaxLenghtOfSavingFile (Stream
+  .cpp:49) -- every CTMemoryStream pre-allocates 128 MiB;
+  first post-load creator is FinishCRCGather's CRC stream
+  (Network.cpp:2524). FIX (same build): 3DS initial
+  capacity 256 KB + Write_t grows by doubling (stock
+  Write_t is an unchecked memcpy; the class was documented
+  as dynamically resizing but never resized). Verification
+  Azahar run (evidence-20261204-100534): full stage ladder,
+  WORLDCLIP armed, FIRST RENDERED WORLD FRAMES, zero
+  ALLOCFAIL, alive at heartbeat frame 3000+; shot-2 shows
+  in-world view + HUD (flat-purple textures in Azahar --
+  render correctness is the next queue item). All Build 16
+  fixes kept, FREEGUARD v5 unchanged. ELF preserved
+  phase2/runs/ssam-tfe-BUILD17.elf (47 B17 strings, 0 B16).
+  Packaged builds/sam3ds-BUILD17-178.cia (CTR-P-SAM18,
+  UniqueId 0x53A12, title 0x00040000053A1200 x5) + .3dsx.
+  Test card builds/test-card-build17.md. Cumulative
+  fgs-working-tree.patch regenerated (39 files). PUSH
+  STAGED ONLY (repo-push/sam-build17.paths, 10 paths);
+  not pushed -- Nate's gated queue with Builds 15/16.
+  Awaiting Nate's hardware verdict (first hardware world
+  view + controls test + stream-growth under play).
+- Build 18 (patch 24, Day 2): command-buffer budget fix +
+  texture-verdict instrumentation. Input: Build 17's
+  hardware run + dump 30 (crash-analysis-build17.md,
+  hardware-verdict-build17.md): Build 17 played ~6,300-
+  6,600 in-world frames on hardware, then died at ~frame
+  7,500 to libctru GPUCMD_AddInternal's svcBreak guard
+  (gpu.c:28) -- the 65,536-word citro3d command buffer was
+  within 2 words of full on a routine DEPTHMAP_SCALE
+  write. Chain: GPUCMD_Add <- C3Di_EffectBind <-
+  C3Di_UpdateContext <- C3D_DrawElements <-
+  ctr_DrawElements. Root cause: the Build 5 GX budget
+  counts queue submissions; ctr_DrawElements never books
+  one, so a ~450-800-draw flood filled the buffer
+  invisibly (the five RING rewinds were the same flood
+  from the staging side; ring exonerated, untouched).
+  FIX (Gfx_CTR.cpp CTR_GxBudgetCheck, already called at
+  every draw entry): test libctru's public gpuCmdBufOffset
+  against a 75% high-water (0xC000 of stock 0x10000 words)
+  and C3D_FrameSplit(0) mid-frame -- citro3d's intended
+  release valve; no repaint/clear/pairing risk, strictly
+  safer than the queue force-cycle (kept), safe at all
+  existing sites, no site guard needed. HEADROOM ONLY
+  (labelled): C3D_Init buffer 0x40000 -> 0x100000 bytes.
+  BOOKING: CTR_GxBookDraw() per ctr_DrawElements;
+  heartbeat gains draws= cmdbuf=<ended-frame fill>/<size>
+  splits= (fill snapshotted at CTR_EndFrame entry --
+  FrameEnd zeroes the globals first). __wrap_svcBreak
+  BREAK line now carries cmdbuf=%p off=%u size=%u
+  (analysis 9.3). TEXTURE INSTRUMENTATION (texture-
+  verdict spec section 4, verbatim): UploadTexture_CTR
+  captures level-0 (0,0) + centre texels from the
+  pre-swizzle staging buffer onto CTRTexObj (ORIENT
+  readback generalised); WORLDCLIP line (same 8-draw
+  budget) appends uv0= texmtx3= src00= srcCC=. No
+  rendering change. All Build 17 fixes kept; rebrand
+  B17->B18 (48 B18 strings, 0 B17; stale console line
+  "Build 16" fixed to Build 18); log build18.log.
+  Azahar smoke (evidence-20261204-145642): full ladder,
+  clean load (regmiss=117 deterministic, LAYOUT exact),
+  alive at HB frame 6000 (harness-ended), zero BREAK/
+  ALLOCFAIL/cmdsplit; gauges live and bounded (draws=
+  141,289 by frame 6000; per-frame cmdbuf 2,620-4,860 of
+  262,144 words). HONEST WEIGHT: Azahar's scripted run
+  never reproduces the hardware flood burst, so not
+  breaking there is weak evidence -- the gauge existing,
+  booked and bounded is the strong part; hardware past
+  frame 7,500 is the proof. First texture data: no
+  src00/srcCC lavender, uv0 sane, texmtx3 identity row --
+  weakens content-collapse, no verdict (one run, vertex
+  0 only; photo + hardware log still settle it). ELF
+  preserved phase2/runs/ssam-tfe-BUILD18.elf (C3D_
+  FrameSplit + CTR_GxBookDraw T in ELF). Packaged
+  builds/sam3ds-BUILD18-178.cia (CTR-P-SAM19, UniqueId
+  0x53A13, title 0x00040000053A1300 verified in-file x5
+  word-swapped / x2 BE, SAM18 absent) + .3dsx. Test card
+  builds/test-card-build18.md. Cumulative fgs-working-
+  tree.patch regenerated (39 files). PUSH: staged
+  (repo-push/sam-build18.paths, 10 paths) into
+  repo-push/sam/ and push attempted in-session; outcome
+  recorded in sam.muse-github-snapshot-sync.json.
+  Awaiting Nate's hardware verdict (photo at game-on =
+  lavender money shot; play past frame 7,500; first
+  hands verdict on the Controls0.ctl preset).

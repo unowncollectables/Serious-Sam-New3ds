@@ -171,7 +171,7 @@ index b275985..b9bc8ed 100755
      if(NOT VITA)
          set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
 diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
-index ee6e516..d036572 100644
+index ee6e516..0eb87a5 100644
 --- a/Sources/Engine/Base/Console.cpp
 +++ b/Sources/Engine/Base/Console.cpp
 @@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
@@ -180,7 +180,7 @@ index ee6e516..d036572 100644
  
 +#ifdef PLATFORM_3DS
 +  // print the build banner as line 1 of the log (house style)
-+  CPrintF("Serious Sam 3DS Build 16\n");
++  CPrintF("Serious Sam 3DS Build 18\n");
 +#else
    // print one dummy line on start
    CPrintF("\n");
@@ -206,18 +206,54 @@ index a036e73..5bc3a5f 100644
    if (strmStream.strm_dmDictionaryMode == CTStream::DM_ENABLED) {
      // read the index in dictionary
 diff --git a/Sources/Engine/Base/Memory.cpp b/Sources/Engine/Base/Memory.cpp
-index 4d9e4fe..2c2bbc2 100644
+index 4d9e4fe..a1ef4e9 100644
 --- a/Sources/Engine/Base/Memory.cpp
 +++ b/Sources/Engine/Base/Memory.cpp
-@@ -19,6 +19,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+@@ -19,6 +19,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
  #include <Engine/Base/Translation.h>
  
  #include <Engine/Base/ErrorReporting.h>
 +#include <Engine/Base/Console.h>   // SAM3DS patch 18: CPrintF for the FreeMemory guard
++#ifdef PLATFORM_3DS
++#include <malloc.h>   // SAM3DS patch 23: struct mallinfo for the ALLOCFAIL report
++#endif
  
  /* rcg10282005  "new.h" is deprecated in newer C++ standards... --ryan. */
  #ifdef _MSC_VER
-@@ -89,6 +90,11 @@ CMemHandlerInit::CMemHandlerInit(void)
+@@ -54,6 +58,21 @@ _CRTIMP _PNH __cdecl _set_new_handler( _PNH );*/
+ #endif
+ 
+ 
++// SAM3DS (patch 23, Build 17; night-shift/gameon-alloc-audit.md):
++// allocation-failure forensics. Build 16 proved the enum fix (clean
++// state read, zero guard interventions) and then died seconds after
++// "game on" with the UNSIZED "Not enough memory!" -- the new-handler
++// string below (this site), not AllocMemory's sized variant. The
++// failing allocation therefore goes through C++ operator new, whose
++// handler receives no size and no caller. Sam3DSAllocFailReport
++// (defined with the registry below) prints size/caller/sbrk
++// watermark/mallinfo/registry-live BEFORE the FatalError at every
++// failure site, and the operator new/new[] interposition further
++// down supplies the size+caller the handler cannot.
++static void Sam3DSAllocFailReport( const char *strSite, SLONG slSize,
++                                   void *pvCaller );
++static void Sam3DSNoteBigAlloc( SLONG slSize, void *pvCaller );
++
+ // if not enough memory
+ #ifdef _MSC_VER
+ int NewHandler(size_t size)
+@@ -65,6 +84,10 @@ int NewHandler(size_t size)
+ #else
+ void NewHandler(void)
+ {
++  // SAM3DS patch 23: report before dying (size unknown on this
++  // path -- the caller shown is inside libstdc++'s operator new;
++  // the interposed operator new below normally fires first).
++  Sam3DSAllocFailReport( "new-handler", -1, __builtin_return_address(0));
+   // terminate program
+   FatalError(TRANS("Not enough memory!"));
+ }
+@@ -89,6 +112,11 @@ CMemHandlerInit::CMemHandlerInit(void)
  
  #undef AllocMemory
  
@@ -229,15 +265,21 @@ index 4d9e4fe..2c2bbc2 100644
  void *AllocMemory( SLONG memsize )
  {
    void *pmem;
-@@ -102,6 +108,7 @@ void *AllocMemory( SLONG memsize )
+@@ -100,8 +128,13 @@ void *AllocMemory( SLONG memsize )
+   // memory handler asures no null results here?!
+   if (pmem==NULL) {
      _CrtCheckMemory();
++    // SAM3DS patch 23: name the failure before the FatalError.
++    Sam3DSAllocFailReport( "AllocMemory", memsize,
++                           __builtin_return_address(0));
      FatalError(TRANS("Not enough memory (%d bytes needed)!"), memsize);
    }
++  Sam3DSNoteBigAlloc( memsize, __builtin_return_address(0));
 +  Sam3DSRegNoteAlloc( pmem, memsize, __builtin_return_address(0));
    return pmem;
  }
  
-@@ -139,9 +146,646 @@ void FreeMemoryAligned( void *memory)
+@@ -139,9 +172,785 @@ void FreeMemoryAligned( void *memory)
    FreeMemory((void*) ( ( (size_t*)memory )[-1] ) );
  }
  
@@ -356,12 +398,151 @@ index 4d9e4fe..2c2bbc2 100644
 +
 +void Sam3DSPrintGuardCounts( const char *strTag )
 +{
-+  CPrintF( "SAM3DS B16 FREEGUARD v5 counts (%s): insane=%d regsize=%d regmiss=%d neighbour=%d total-skipped=%d\n",
++  CPrintF( "SAM3DS B18 FREEGUARD v5 counts (%s): insane=%d regsize=%d regmiss=%d neighbour=%d total-skipped=%d\n",
 +           (strTag != NULL) ? strTag : "?",
 +           (int)ctB16SkipInsane, (int)ctB16SkipRegsize,
 +           (int)ctB16CtRegmiss, (int)ctB16SkipNeighbour,
 +           (int)ctB16FreeGuardSkipped);
 +}
++
++// SAM3DS (patch 23, Build 17): allocation-failure forensics + the
++// game-on stage tracker. The stage string is set by Sam3DSStage()
++// markers at the game-on stage boundaries (StartSession_t S0/S1/
++// S3/S4, first tick, first view) so the failure report names the
++// stage as well as the allocation. The big-alloc ring records the
++// last allocations >= 256 KB (size + caller) from BOTH AllocMemory
++// and the interposed operator new: if the heap dies full, the ring
++// names the burst that filled it even when the failing request
++// itself is small.
++static const char *sam3ds_strStage = "boot";
++#define SAM3DS_BIG_N 8
++#define SAM3DS_BIG_MIN (256*1024)
++static ULONG sam3ds_bigSize[SAM3DS_BIG_N];
++static ULONG sam3ds_bigCaller[SAM3DS_BIG_N];
++static INDEX sam3ds_bigHead = 0;
++static INDEX sam3ds_ctBigAllocs = 0;
++static ULONG sam3ds_ulBigLargest = 0;
++static ULONG sam3ds_ulBigLargestCaller = 0;
++
++void Sam3DSStage( const char *strStage )
++{
++  sam3ds_strStage = (strStage != NULL) ? strStage : "?";
++  CPrintF( "SAM3DS B18 STAGE %s\n", sam3ds_strStage);
++}
++
++static void Sam3DSNoteBigAlloc( SLONG slSize, void *pvCaller )
++{
++  if( slSize < SAM3DS_BIG_MIN) return;
++  sam3ds_bigSize[sam3ds_bigHead] = (ULONG)slSize;
++  sam3ds_bigCaller[sam3ds_bigHead] = (ULONG)pvCaller;
++  sam3ds_bigHead = (sam3ds_bigHead+1) % SAM3DS_BIG_N;
++  sam3ds_ctBigAllocs++;
++  if( (ULONG)slSize > sam3ds_ulBigLargest) {
++    sam3ds_ulBigLargest = (ULONG)slSize;
++    sam3ds_ulBigLargestCaller = (ULONG)pvCaller;
++  }
++}
++
++static void Sam3DSAllocFailReport( const char *strSite, SLONG slSize,
++                                   void *pvCaller )
++{
++#ifdef PLATFORM_3DS
++  // newlib heap state: sbrk watermark vs the recorded heap base,
++  // plus dlmalloc's own accounting (arena = heap span obtained,
++  // uordblks = bytes in use, fordblks = bytes free in-arena).
++  void *pvBreak = sbrk(0);
++  ULONG ulBase = (__malloc_sbrk_base != NULL)
++                 ? (ULONG)__malloc_sbrk_base : 0;
++  struct mallinfo mi = mallinfo();
++  CPrintF( "SAM3DS B18 ALLOCFAIL site=%s size=%d caller=%p stage=%s "
++           "sbrk=%p heapbase=%p heapspan=%d arena=%d inuse=%d "
++           "freearena=%d keepcost=%d reglive=%d regactive=%d\n",
++           (strSite != NULL) ? strSite : "?",
++           (int)slSize, pvCaller, sam3ds_strStage,
++           pvBreak, (void *)ulBase,
++           (int)((ULONG)pvBreak - ulBase),
++           (int)mi.arena, (int)mi.uordblks, (int)mi.fordblks,
++           (int)mi.keepcost,
++           (int)sam3ds_ctRegLive, (int)sam3ds_bRegActive);
++  CPrintF( "SAM3DS B18 ALLOCFAIL big-ring: count=%d largest=%u "
++           "largestcaller=%p last:",
++           (int)sam3ds_ctBigAllocs, (unsigned)sam3ds_ulBigLargest,
++           (void *)sam3ds_ulBigLargestCaller);
++  {for( INDEX i=0; i<SAM3DS_BIG_N; i++) {
++    INDEX iSlot = (sam3ds_bigHead + SAM3DS_BIG_N - 1 - i) % SAM3DS_BIG_N;
++    if( sam3ds_bigSize[iSlot]==0) break;
++    CPrintF( " [%u@%p]", (unsigned)sam3ds_bigSize[iSlot],
++             (void *)sam3ds_bigCaller[iSlot]);
++  }}
++  CPrintF( "\n");
++#else
++  (void)strSite; (void)slSize; (void)pvCaller;
++#endif
++}
++
++#ifdef PLATFORM_3DS
++// SAM3DS (patch 23, Build 17): operator new/new[] interposition.
++// libstdc++'s operator new is a weak symbol pulled from the archive
++// only if undefined; defining it here (a direct object in the link)
++// wins for every TU in the executable, exactly like the engine's
++// own AllocMemory discipline. On failure we can finally print the
++// requested size and the CALLER (return address 0 is the new
++// expression's own call site -- or a libstdc++ internal caller,
++// which addr2line resolves just as well) before the same
++// FatalError the stock new-handler produced. operator delete
++// forwards to free(), which is precisely what libstdc++'s delete
++// did, so FREEGUARD's view of the heap is unchanged (it hooks the
++// engine's FreeMemory function, never operator delete). The
++// nothrow variants keep their stock contract (NULL on failure).
++void *operator new(std::size_t size)
++{
++  void *pv = malloc( (size>0) ? size : 1);
++  if( pv == NULL) {
++    Sam3DSAllocFailReport( "operator new", (SLONG)size,
++                           __builtin_return_address(0));
++    FatalError(TRANS("Not enough memory!"));
++  }
++  Sam3DSNoteBigAlloc( (SLONG)size, __builtin_return_address(0));
++  return pv;
++}
++void *operator new[](std::size_t size)
++{
++  void *pv = malloc( (size>0) ? size : 1);
++  if( pv == NULL) {
++    Sam3DSAllocFailReport( "operator new[]", (SLONG)size,
++                           __builtin_return_address(0));
++    FatalError(TRANS("Not enough memory!"));
++  }
++  Sam3DSNoteBigAlloc( (SLONG)size, __builtin_return_address(0));
++  return pv;
++}
++void *operator new(std::size_t size, const std::nothrow_t &) noexcept
++{
++  return malloc( (size>0) ? size : 1);
++}
++void *operator new[](std::size_t size, const std::nothrow_t &) noexcept
++{
++  return malloc( (size>0) ? size : 1);
++}
++void operator delete(void *pv) noexcept
++{
++  free( pv);
++}
++void operator delete[](void *pv) noexcept
++{
++  free( pv);
++}
++#if __cpp_sized_deallocation
++void operator delete(void *pv, std::size_t) noexcept
++{
++  free( pv);
++}
++void operator delete[](void *pv, std::size_t) noexcept
++{
++  free( pv);
++}
++#endif
++#endif // PLATFORM_3DS
 +
 +// SAM3DS (patch 21, Build 15; build16/sprayer-source-audit.md):
 +// TEXHIT range tags. Lane B's audit convicted the 256-byte records
@@ -412,7 +593,7 @@ index 4d9e4fe..2c2bbc2 100644
 +    sam3ds_ctTexOverflow++;
 +    if( !sam3ds_bTexOverflowLogged) {
 +      sam3ds_bTexOverflowLogged = TRUE;
-+      CPrintF( "SAM3DS B16 TEXFULL live=%d -- texture tagging stopped, guard continues\n",
++      CPrintF( "SAM3DS B18 TEXFULL live=%d -- texture tagging stopped, guard continues\n",
 +               (int)sam3ds_ctTexLive);
 +    }
 +    return;
@@ -668,7 +849,7 @@ index 4d9e4fe..2c2bbc2 100644
 +  if( iSlot < 0) {
 +    if( sam3ds_ctRegLive > (SAM3DS_REG_N * 9 / 10)) {
 +      sam3ds_bRegOverflow = TRUE;
-+      CPrintF( "SAM3DS B16 REGFULL live=%d -- registry degraded to header checks only\n",
++      CPrintF( "SAM3DS B18 REGFULL live=%d -- registry degraded to header checks only\n",
 +               (int)sam3ds_ctRegLive);
 +      return;
 +    }
@@ -681,7 +862,7 @@ index 4d9e4fe..2c2bbc2 100644
 +    }
 +    if( iSlot < 0) {
 +      sam3ds_bRegOverflow = TRUE;
-+      CPrintF( "SAM3DS B16 REGFULL probe exhausted -- registry degraded to header checks only\n");
++      CPrintF( "SAM3DS B18 REGFULL probe exhausted -- registry degraded to header checks only\n");
 +      return;
 +    }
 +    sam3ds_ctRegLive++;
@@ -731,7 +912,7 @@ index 4d9e4fe..2c2bbc2 100644
 +    sam3ds_ctRegrowSaved = 0;
 +    sam3ds_ctRegrowLogged = 0;
 +    sam3ds_bRegActive = TRUE;
-+    CPrintF( "SAM3DS B16 REGWINDOW open\n");
++    CPrintF( "SAM3DS B18 REGWINDOW open\n");
 +  } else {
 +    sam3ds_bRegActive = FALSE;
 +    // SAM3DS (patch 21): texture buffers outlive the window
@@ -741,7 +922,7 @@ index 4d9e4fe..2c2bbc2 100644
 +    for( INDEX i=0; i<SAM3DS_TEX_N; i++) {
 +      if( sam3ds_texBase[i] != 0) sam3ds_texStale[i] = 1;
 +    }
-+    CPrintF( "SAM3DS B16 REGWINDOW close: live=%d peak=%d hit=%d miss=%d mismatch=%d regrow=%d overflow=%d tex=%d texoverflow=%d\n",
++    CPrintF( "SAM3DS B18 REGWINDOW close: live=%d peak=%d hit=%d miss=%d mismatch=%d regrow=%d overflow=%d tex=%d texoverflow=%d\n",
 +             (int)sam3ds_ctRegLive, (int)sam3ds_ctRegPeak,
 +             (int)sam3ds_ctRegHit, (int)sam3ds_ctRegMiss,
 +             (int)sam3ds_ctRegMismatch, (int)sam3ds_ctRegrowSaved,
@@ -811,7 +992,7 @@ index 4d9e4fe..2c2bbc2 100644
 +        ctB16FreeGuardLogged++;
 +        char strSuffix[224];
 +        Sam3DSGuardSuffix( memory, strSuffix, sizeof(strSuffix));
-+        CPrintF( "SAM3DS B16 FREEGUARD insane chunk mem=%p sizefield=0x%08x prevsize=0x%08x caller=%p break=%p %s -- free skipped\n",
++        CPrintF( "SAM3DS B18 FREEGUARD insane chunk mem=%p sizefield=0x%08x prevsize=0x%08x caller=%p break=%p %s -- free skipped\n",
 +                 memory, (unsigned)ulSizeField, (unsigned)ulPrevSize,
 +                 __builtin_return_address(0), (void *)ulBreak, strSuffix);
 +      }
@@ -830,7 +1011,7 @@ index 4d9e4fe..2c2bbc2 100644
 +            sam3ds_ctRegMismatchLogged++;
 +            char strSuffix[224];
 +            Sam3DSGuardSuffix( memory, strSuffix, sizeof(strSuffix));
-+            CPrintF( "SAM3DS B16 REGSIZE mem=%p regfield=0x%08x nowfield=0x%08x alloccaller=%p freecaller=%p %s -- free skipped\n",
++            CPrintF( "SAM3DS B18 REGSIZE mem=%p regfield=0x%08x nowfield=0x%08x alloccaller=%p freecaller=%p %s -- free skipped\n",
 +                     memory, (unsigned)sam3ds_regField[iSlot],
 +                     (unsigned)ulSizeField,
 +                     (void *)sam3ds_regCaller[iSlot],
@@ -848,7 +1029,7 @@ index 4d9e4fe..2c2bbc2 100644
 +          sam3ds_ctRegMissLogged++;
 +          char strSuffix[224];
 +          Sam3DSGuardSuffix( memory, strSuffix, sizeof(strSuffix));
-+          CPrintF( "SAM3DS B16 REGMISS mem=%p caller=%p %s (pre-window block; header checks only)\n",
++          CPrintF( "SAM3DS B18 REGMISS mem=%p caller=%p %s (pre-window block; header checks only)\n",
 +                   memory, __builtin_return_address(0), strSuffix);
 +        }
 +      }
@@ -871,7 +1052,7 @@ index 4d9e4fe..2c2bbc2 100644
 +          ctB16NeighbourLogged++;
 +          char strSuffix[224];
 +          Sam3DSGuardSuffix( memory, strSuffix, sizeof(strSuffix));
-+          CPrintF( "SAM3DS B16 FREEGUARD NEIGHBOUR mem=%p next=%p fd=0x%08x bk=0x%08x %s -- free skipped\n",
++          CPrintF( "SAM3DS B18 FREEGUARD NEIGHBOUR mem=%p next=%p fd=0x%08x bk=0x%08x %s -- free skipped\n",
 +                   memory, (void *)ulNext, (unsigned)ulFd,
 +                   (unsigned)ulBk, strSuffix);
 +        }
@@ -884,7 +1065,7 @@ index 4d9e4fe..2c2bbc2 100644
    free( (char *)memory);
  }
  
-@@ -150,6 +794,61 @@ void ResizeMemory( void **ppv, SLONG slSize )
+@@ -150,13 +959,91 @@ void ResizeMemory( void **ppv, SLONG slSize )
    if (_bCheckAllAllocations) {
      _CrtCheckMemory();
    }
@@ -918,7 +1099,7 @@ index 4d9e4fe..2c2bbc2 100644
 +      ctB16NeighbourLogged++;
 +      char strSuffix[224];
 +      Sam3DSGuardSuffix( *ppv, strSuffix, sizeof(strSuffix));
-+      CPrintF( "SAM3DS B16 FREEGUARD NEIGHBOUR mem=%p next=%p fd=0x%08x bk=0x%08x %s -- realloc bypassed\n",
++      CPrintF( "SAM3DS B18 FREEGUARD NEIGHBOUR mem=%p next=%p fd=0x%08x bk=0x%08x %s -- realloc bypassed\n",
 +               *ppv, (void *)ulNbNext, (unsigned)ulNbFd,
 +               (unsigned)ulNbBk, strSuffix);
 +    }
@@ -932,7 +1113,7 @@ index 4d9e4fe..2c2bbc2 100644
 +      sam3ds_ctRegrowSaved++;
 +      if( sam3ds_ctRegrowLogged < 16) {
 +        sam3ds_ctRegrowLogged++;
-+        CPrintF( "SAM3DS B16 REGROW old=%p sizefield=0x%08x regfield=0x%08x newsize=%d copied=%d caller=%p -- realloc bypassed, old block leaked\n",
++        CPrintF( "SAM3DS B18 REGROW old=%p sizefield=0x%08x regfield=0x%08x newsize=%d copied=%d caller=%p -- realloc bypassed, old block leaked\n",
 +                 *ppv, (unsigned)ulSizeField,
 +                 (unsigned)(iSlot >= 0 ? sam3ds_regField[iSlot] : 0),
 +                 (int)slSize, (int)slCopy, __builtin_return_address(0));
@@ -946,7 +1127,10 @@ index 4d9e4fe..2c2bbc2 100644
    void *pv = realloc(*ppv, slSize);
    // memory handler asures no null results here?!
    if (pv==NULL) {
-@@ -157,6 +856,26 @@ void ResizeMemory( void **ppv, SLONG slSize )
+     _CrtCheckMemory();
++    // SAM3DS patch 23: name the failure before the FatalError.
++    Sam3DSAllocFailReport( "ResizeMemory", slSize,
++                           __builtin_return_address(0));
      FatalError(TRANS("Not enough memory (%d bytes needed)!"), slSize);
    }
    *ppv = pv;
@@ -974,10 +1158,10 @@ index 4d9e4fe..2c2bbc2 100644
  
  void GrowMemory( void **ppv, SLONG newSize )
 diff --git a/Sources/Engine/Base/Memory.h b/Sources/Engine/Base/Memory.h
-index 0fdfa8d..8823c2a 100644
+index 0fdfa8d..6118199 100644
 --- a/Sources/Engine/Base/Memory.h
 +++ b/Sources/Engine/Base/Memory.h
-@@ -38,6 +38,37 @@ ENGINE_API extern void ResizeMemory( void **memory, SLONG memsize );
+@@ -38,6 +38,40 @@ ENGINE_API extern void ResizeMemory( void **memory, SLONG memsize );
  ENGINE_API extern void GrowMemory( void **memory, SLONG memsize );
  ENGINE_API extern void ShrinkMemory( void **memory,SLONG memsize );
  
@@ -1010,6 +1194,9 @@ index 0fdfa8d..8823c2a 100644
 + * (Sam3DSSetReadEntity now also clears class/prop/dst at entity
 + * start, so a catch can no longer carry a previous entity's ctx). */
 +ENGINE_API extern void Sam3DSPrintGuardCounts( const char *strTag );
++// SAM3DS (patch 23, Build 17): game-on stage marker -- prints the
++// stage line and records it for the ALLOCFAIL failure report.
++ENGINE_API extern void Sam3DSStage( const char *strStage );
 +ENGINE_API extern void Sam3DSNoteFileNameRead( void *pvDst );
 +
  /* Allocate a copy of a string. - fatal error if not enough memory. */
@@ -1033,7 +1220,7 @@ index b8bda82..cd67ac6 100644
  
 diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
 new file mode 100644
-index 0000000..d102be8
+index 0000000..4f87399
 --- /dev/null
 +++ b/Sources/Engine/Base/SDL/BootMark3DS.h
 @@ -0,0 +1,31 @@
@@ -1054,7 +1241,7 @@ index 0000000..d102be8
 +}
 +#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
 +/* Build 4 death capture (patch 09): append one line to the engine log
-+ * (sdmc:/sam3ds/build16.log) with the boot markers' dependency-free
++ * (sdmc:/sam3ds/build18.log) with the boot markers' dependency-free
 + * open-append-flush-close discipline, so an abort/assert/terminate
 + * leaves its reason in the log instead of dying mute on the discarded
 + * stderr. Implemented in SeriousSam/BootMark3DS.cpp. */
@@ -1081,6 +1268,100 @@ index bd1e21a..2101a92 100755
              // Allow joystick controls for menus.
              case SDL_JOYBUTTONDOWN:
              case SDL_JOYBUTTONUP:
+diff --git a/Sources/Engine/Base/Stream.cpp b/Sources/Engine/Base/Stream.cpp
+index 6d574a2..93982bf 100755
+--- a/Sources/Engine/Base/Stream.cpp
++++ b/Sources/Engine/Base/Stream.cpp
+@@ -1204,6 +1204,22 @@ void CTFileStream::ExpandBuffer(const SLONG slToPos)
+ }
+ #endif
+ 
++// SAM3DS (patch 23, Build 17): CTMemoryStream initial capacity.
++// Stock is _ulMaxLenghtOfSavingFile (128 MB, Stream.cpp:49) --
++// every memory stream ever created paid it up front. On 3DS the
++// initial capacity is 256 KB and Write_t grows the buffer by
++// doubling (the class was always documented as a "dynamically
++// resizing stream"; it just never resized). Other platforms
++// keep the stock initial capacity exactly.
++static SLONG Sam3DSMemStreamInitialCap(void)
++{
++#ifdef PLATFORM_3DS
++  return 256*1024;
++#else
++  return (SLONG)_ulMaxLenghtOfSavingFile;
++#endif
++}
++
+ /////////////////////////////////////////////////////////////////////////////
+ // Memory stream construction/destruction
+ 
+@@ -1226,9 +1242,18 @@ CTMemoryStream::CTMemoryStream(void)
+   strm_strStreamDescription = "dynamic memory stream";
+   // add this newly created memory stream into opened stream list
+   _plhOpenedStreams->AddTail( strm_lnListNode);
+-  // allocate amount of memory needed to hold maximum allowed file length (when saving)
+-  mstrm_pubBuffer = new UBYTE[_ulMaxLenghtOfSavingFile];
+-  mstrm_pubBufferEnd = mstrm_pubBuffer + _ulMaxLenghtOfSavingFile;
++  // SAM3DS (patch 23, Build 17): allocate only the initial
++  // capacity; Write_t grows the buffer on demand (see below).
++  // Stock pre-allocates _ulMaxLenghtOfSavingFile (128 MB) here --
++  // a PC virtual-memory assumption that is a death sentence on
++  // this port: Build 17's instrumented Azahar run caught the
++  // FIRST CTMemoryStream created after game-on (FinishCRCGather's
++  // CRC-list stream, Network.cpp:2524) failing its 128 MB
++  // new[] on a 25 MB heap (ALLOCFAIL site=operator new[]
++  // size=134217728 caller=CTMemoryStream::CTMemoryStream).
++  const SLONG slCap = Sam3DSMemStreamInitialCap();
++  mstrm_pubBuffer = new UBYTE[slCap];
++  mstrm_pubBufferEnd = mstrm_pubBuffer + slCap;
+   mstrm_pubBufferMax = mstrm_pubBuffer;
+ }
+ 
+@@ -1244,9 +1269,12 @@ CTMemoryStream::CTMemoryStream(void *pvBuffer, SLONG slSize,
+     ::FatalError(TRANS("Can create memory stream, stream handling is not enabled for this thread"));
+   }
+ 
+-  // allocate amount of memory needed to hold maximum allowed file length (when saving)
+-  mstrm_pubBuffer = new UBYTE[_ulMaxLenghtOfSavingFile];
+-  mstrm_pubBufferEnd = mstrm_pubBuffer + _ulMaxLenghtOfSavingFile;
++  // SAM3DS (patch 23, Build 17): see the default ctor -- start
++  // at the larger of the initial capacity and the given block,
++  // grow on write.
++  const SLONG slCap = Max(Sam3DSMemStreamInitialCap(), slSize);
++  mstrm_pubBuffer = new UBYTE[slCap];
++  mstrm_pubBufferEnd = mstrm_pubBuffer + slCap;
+   mstrm_pubBufferMax = mstrm_pubBuffer + slSize;
+   // copy given block of memory into memory file
+   memcpy( mstrm_pubBuffer, pvBuffer, slSize);
+@@ -1329,6 +1357,28 @@ void CTMemoryStream::Read_t(void *pvBuffer, SLONG slSize)
+ /* Write a block of data to stream. */
+ void CTMemoryStream::Write_t(const void *pvBuffer, SLONG slSize)
+ {
++  // SAM3DS (patch 23, Build 17): grow on demand. Stock Write_t
++  // is a raw memcpy with NO bounds check -- it was safe only
++  // because the ctor pre-allocated the 128 MB maximum. With a
++  // sane initial capacity the growth must live here: double the
++  // buffer until the write fits, preserving the written prefix
++  // (mstrm_pubBufferMax marks it). Unreachable in practice on
++  // stock-sized buffers; on 3DS it is what lets a legitimately
++  // large state stream grow instead of overflowing a shrunken
++  // fixed cap.
++  const SLONG slNeeded = mstrm_slLocation + slSize;
++  if (mstrm_pubBuffer + slNeeded > mstrm_pubBufferEnd) {
++    SLONG slNewCap = mstrm_pubBufferEnd - mstrm_pubBuffer;
++    if (slNewCap <= 0) slNewCap = Sam3DSMemStreamInitialCap();
++    while (slNewCap < slNeeded) slNewCap *= 2;
++    UBYTE *pubNew = new UBYTE[slNewCap];
++    const SLONG slUsed = mstrm_pubBufferMax - mstrm_pubBuffer;
++    if (slUsed > 0) memcpy(pubNew, mstrm_pubBuffer, slUsed);
++    delete[] mstrm_pubBuffer;
++    mstrm_pubBuffer = pubNew;
++    mstrm_pubBufferEnd = pubNew + slNewCap;
++    mstrm_pubBufferMax = pubNew + slUsed;
++  }
+   memcpy(mstrm_pubBuffer + mstrm_slLocation, pvBuffer, slSize);
+   mstrm_slLocation += slSize;
+ 
 diff --git a/Sources/Engine/Base/Stream.h b/Sources/Engine/Base/Stream.h
 index cb37dda..356c821 100644
 --- a/Sources/Engine/Base/Stream.h
@@ -1554,7 +1835,7 @@ index 01718eb..9c09b19 100755
  
    // some cvars cannot be altered in multiplayer mode!
 diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
-index 56c5baa..2d95ecb 100755
+index 56c5baa..2f1ba24 100755
 --- a/Sources/Engine/Graphics/GfxLibrary.cpp
 +++ b/Sources/Engine/Graphics/GfxLibrary.cpp
 @@ -16,6 +16,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -1667,7 +1948,7 @@ index 56c5baa..2d95ecb 100755
 +    static BOOL sam3ds_bSwapSkipLogged = FALSE;
 +    if( !sam3ds_bSwapSkipLogged) {
 +      sam3ds_bSwapSkipLogged = TRUE;
-+      CPrintF( TRANS("SAM3DS B16 swap skipped: pvp not the active viewport (no endframe)\n"));
++      CPrintF( TRANS("SAM3DS B18 swap skipped: pvp not the active viewport (no endframe)\n"));
 +    }
 +#endif
      return;
@@ -1745,10 +2026,10 @@ index 68dd196..02f9336 100755
  
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.cpp b/Sources/Engine/Graphics/Gfx_CTR.cpp
 new file mode 100644
-index 0000000..e1c767f
+index 0000000..2c127b0
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.cpp
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,480 @@
 +/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
 +/*
 + * Gfx_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
@@ -1849,6 +2130,29 @@ index 0000000..e1c767f
 +  CTR_ctGxSinceBegin += ctSubmissions;
 +}
 +
++/* Build 18 (patch 24, crash-analysis-build17.md): per-draw booking.
++ * The Build 5 budget counted GX queue submissions, but
++ * ctr_DrawElements never booked one -- a frame of several hundred
++ * world draws raised gxsub by ~4 while appending ~100 command words
++ * per draw to the 65,536-word citro3d command buffer, until
++ * GPUCMD_AddInternal's guard (libctru gpu.c:28) panicked with the
++ * buffer within 2 words of full. The draw count and the command
++ * buffer's own offset are now first-class gauges: booked here,
++ * enforced in CTR_GxBudgetCheck below, printed in the heartbeat. */
++static INDEX CTR_ctDrawsTotal  = 0;   // lifetime ctr_DrawElements calls
++static INDEX CTR_ctCmdSplits   = 0;   // lifetime C3D_FrameSplit releases
++// command-buffer fill snapshotted at CTR_EndFrame entry: C3D_FrameEnd
++// clears the gpuCmdBuf* globals (GPUCMD_SetBuffer(NULL,0,0)), so the
++// heartbeat -- printed after FrameEnd -- must read this snapshot of
++// the frame that just ended, not the live (already zeroed) globals.
++static u32   CTR_ulCmdBufAtEnd = 0;
++static u32   CTR_ulCmdBufSizeAtEnd = 0;
++
++void CTR_GxBookDraw(void)
++{
++  CTR_ctDrawsTotal++;
++}
++
 +// internal: open a citro3d frame on the top target. On success the GX
 +// queue has been waited on and cleared by C3D_FrameBegin, and our
 +// submission counter restarts. bClear=FALSE skips the repaint clear
@@ -1865,10 +2169,10 @@ index 0000000..e1c767f
 +    // queue never clears, and submissions accumulate until the guard
 +    // fires. Recover explicitly: force-end citro3d's frame and retry
 +    // once; only claim a frame when citro3d agrees there is one.
-+    CPrintF( TRANS("SAM3DS B16 beginframe-false: recovering via FrameEnd+retry\n"));
++    CPrintF( TRANS("SAM3DS B18 beginframe-false: recovering via FrameEnd+retry\n"));
 +    C3D_FrameEnd( 0);
 +    if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
-+      CPrintF( TRANS("SAM3DS B16 beginframe-false: retry failed, frame not opened\n"));
++      CPrintF( TRANS("SAM3DS B18 beginframe-false: retry failed, frame not opened\n"));
 +      return FALSE;
 +    }
 +  }
@@ -1919,8 +2223,39 @@ index 0000000..e1c767f
 +void CTR_GxBudgetCheck( const char *strSite)
 +{
 +  if( !CTR_bInFrame) return;
++  /* Build 18 (patch 24): budget the resource that actually ran out.
++   * gpuCmdBufOffset/gpuCmdBufSize are libctru's public globals
++   * (3ds/gpu/gpu.h): the live fill of the citro3d command buffer the
++   * current frame is appending to. At 75% full (0xC000 of the stock
++   * 0x10000 words; 0x30000 of Build 18's raised 0x40000), release the
++   * accumulated list mid-frame with C3D_FrameSplit(0) -- citro3d's
++   * intended valve: it appends the flush/invalidate commands,
++   * GPUCMD_Splits and submits, and drawing continues in the SAME
++   * frame with the remainder of the buffer. No repaint, no clear, no
++   * FrameBegin/End pairing risk -- strictly safer than the queue
++   * force-cycle below, which is why this check is safe at every
++   * existing call site (draw/upload/clearcolor/cleardepth entries:
++   * each already tolerates the far more invasive force-cycle, and
++   * FrameSplit is a no-op when nothing has been drawn yet). The
++   * staging ring is NOT touched: the crash analysis exonerated it --
++   * its rewinds were the same flood seen from the staging side. */
++  if( gpuCmdBufSize>0) {
++    const u32 ulHighWater = gpuCmdBufSize - gpuCmdBufSize/4;
++    if( gpuCmdBufOffset >= ulHighWater) {
++      static INDEX ctCmdSplitLogged = 0;
++      if( ctCmdSplitLogged<200) {
++        ctCmdSplitLogged++;
++        CPrintF( TRANS("SAM3DS B18 cmdsplit at %s (cmdbuf was %u/%u words, draws=%d)\n"),
++                 strSite, (unsigned)gpuCmdBufOffset, (unsigned)gpuCmdBufSize,
++                 (int)CTR_ctDrawsTotal);
++      }
++      C3D_FrameSplit( 0);
++      CTR_ctCmdSplits++;
++      CTR_GxSubmit( 1);   // the split submits one command list
++    }
++  }
 +  if( CTR_ctGxSinceBegin < CTR_GX_BUDGET) return;
-+  CPrintF( TRANS("SAM3DS B16 gx-budget reset at %s (gxsub was %d)\n"),
++  CPrintF( TRANS("SAM3DS B18 gx-budget reset at %s (gxsub was %d)\n"),
 +           strSite, (int)CTR_ctGxSinceBegin);
 +  C3D_FrameEnd( 0);
 +  CTR_bInFrame = FALSE;
@@ -1931,6 +2266,10 @@ index 0000000..e1c767f
 +void CTR_EndFrame(void)
 +{
 +  if( !CTR_bInFrame) return;
++  // Build 18: snapshot the command-buffer fill of the frame that is
++  // about to end (see CTR_ulCmdBufAtEnd's declaration comment).
++  CTR_ulCmdBufAtEnd = gpuCmdBufOffset;
++  CTR_ulCmdBufSizeAtEnd = gpuCmdBufSize;
 +  // patch 15 (Build 9): TESTQUAD probe -- the seam is HERE, not inside
 +  // ctr_DrawElements: SwapBuffers reaches this function only after ALL
 +  // of the frame's engine draws have been submitted, and the probe
@@ -1952,11 +2291,13 @@ index 0000000..e1c767f
 +  // endframe in the menu -- DoMenu's two relocks -- and ZERO
 +  // stale-frame lines, which no longer exist as a code path).
 +  if( CTR_ctFramesEnded<=120) {
-+    CPrintF( TRANS("SAM3DS B16 endframe %d\n"), (int)CTR_ctFramesEnded);
++    CPrintF( TRANS("SAM3DS B18 endframe %d\n"), (int)CTR_ctFramesEnded);
 +  } else if( (CTR_ctFramesEnded % 300)==0) {
-+    CPrintF( TRANS("SAM3DS HB frame=%d gxsub=%d rebegins=%d\n"),
++    CPrintF( TRANS("SAM3DS HB frame=%d gxsub=%d rebegins=%d draws=%d cmdbuf=%u/%u splits=%d\n"),
 +             (int)CTR_ctFramesEnded, (int)CTR_ctGxSinceBegin,
-+             (int)CTR_ctRebegins);
++             (int)CTR_ctRebegins, (int)CTR_ctDrawsTotal,
++             (unsigned)CTR_ulCmdBufAtEnd, (unsigned)CTR_ulCmdBufSizeAtEnd,
++             (int)CTR_ctCmdSplits);
 +  }
 +}
 +
@@ -1999,10 +2340,15 @@ index 0000000..e1c767f
 +
 +  // SDL's n3ds video backend already ran gfxInitDefault(); if citro3d
 +  // cannot init on top of that, take ownership of GFX ourselves.
-+  if( !C3D_Init( C3D_DEFAULT_CMDBUF_SIZE)) {
++  // Build 18 (patch 24): command buffer raised 0x40000 -> 0x100000
++  // bytes (256K words) as HEADROOM ONLY -- it moves the
++  // GPUCMD_AddInternal cliff ~4x for 768 KB of linear heap, but the
++  // actual fix is the CTR_GxBudgetCheck high-water FrameSplit above:
++  // any fixed size loses to a big enough un-split burst.
++  if( !C3D_Init( 0x100000)) {
 +    gfxInitDefault();
 +    CTR_bOwnsGfx = TRUE;
-+    if( !C3D_Init( C3D_DEFAULT_CMDBUF_SIZE)) {
++    if( !C3D_Init( 0x100000)) {
 +      CPrintF( TRANS("SAM3DS CTR: C3D_Init failed!\n"));
 +      return FALSE;
 +    }
@@ -2166,10 +2512,10 @@ index 0000000..e1c767f
 +#endif // PLATFORM_3DS
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.h b/Sources/Engine/Graphics/Gfx_CTR.h
 new file mode 100644
-index 0000000..f1dfe32
+index 0000000..7258e43
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,118 @@
 +/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
 +/*
 + * Gfx_CTR.h -- Serious Sam New 3DS: shared declarations for the citro3d
@@ -2238,6 +2584,14 @@ index 0000000..f1dfe32
 +// before the count can reach the guard, logging the event.
 +void CTR_GxSubmit( INDEX ctSubmissions);
 +void CTR_GxBudgetCheck( const char *strSite);
++// Build 18 (patch 24, crash-analysis-build17.md): draws were invisible
++// to the Build 5 budget -- ctr_DrawElements never booked a GX
++// submission, so a draw flood filled the citro3d command buffer
++// (gpuCmdBuf) unmeasured until GPUCMD_AddInternal's svcBreak guard
++// fired on hardware at ~frame 7,500. CTR_GxBookDraw() is called once
++// per ctr_DrawElements so the heartbeat can report the draw count,
++// and CTR_GxBudgetCheck() now also watches gpuCmdBufOffset itself.
++void CTR_GxBookDraw(void);
 +// End the current frame (called from CGfxLibrary::SwapBuffers).
 +void CTR_EndFrame(void);
 +// Patch 15 (Build 9) TESTQUAD probe, replaced in patch 17 (Build 11)
@@ -2449,10 +2803,10 @@ index b9b3790..5fdd8e7 100755
    {
 diff --git a/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
 new file mode 100644
-index 0000000..32733c5
+index 0000000..a26d63e
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
-@@ -0,0 +1,1675 @@
+@@ -0,0 +1,1719 @@
 +/*
 + * Gfx_wrapper_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
 + *
@@ -2639,7 +2993,7 @@ index 0000000..32733c5
 +  if( ctUnifLog<8) {
 +    ctUnifLog++;
 +    const C3D_FVec *pvMVP = &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocMVP];
-+    CPrintF( TRANS("SAM3DS B16 UNIFLOG mvp[0]=(%d,%d,%d,%d) mvp[1]=(%d,%d,%d,%d) mvp[2]=(%d,%d,%d,%d) mvp[3]=(%d,%d,%d,%d) (milli)\n"),
++    CPrintF( TRANS("SAM3DS B18 UNIFLOG mvp[0]=(%d,%d,%d,%d) mvp[1]=(%d,%d,%d,%d) mvp[2]=(%d,%d,%d,%d) mvp[3]=(%d,%d,%d,%d) (milli)\n"),
 +             (int)(pvMVP[0].x*1000), (int)(pvMVP[0].y*1000), (int)(pvMVP[0].z*1000), (int)(pvMVP[0].w*1000),
 +             (int)(pvMVP[1].x*1000), (int)(pvMVP[1].y*1000), (int)(pvMVP[1].z*1000), (int)(pvMVP[1].w*1000),
 +             (int)(pvMVP[2].x*1000), (int)(pvMVP[2].y*1000), (int)(pvMVP[2].z*1000), (int)(pvMVP[2].w*1000),
@@ -2650,7 +3004,7 @@ index 0000000..32733c5
 +    // (1000 on the diagonal) for the menu's draws -- through Build 9
 +    // this store held the ZERO matrix for every draw.
 +    const C3D_FVec *pvTM = &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocTexMtx];
-+    CPrintF( TRANS("SAM3DS B16 TEXMTXLOG texmtx[0]=(%d,%d,%d,%d) texmtx[1]=(%d,%d,%d,%d) texmtx[2]=(%d,%d,%d,%d) texmtx[3]=(%d,%d,%d,%d) (milli)\n"),
++    CPrintF( TRANS("SAM3DS B18 TEXMTXLOG texmtx[0]=(%d,%d,%d,%d) texmtx[1]=(%d,%d,%d,%d) texmtx[2]=(%d,%d,%d,%d) texmtx[3]=(%d,%d,%d,%d) (milli)\n"),
 +             (int)(pvTM[0].x*1000), (int)(pvTM[0].y*1000), (int)(pvTM[0].z*1000), (int)(pvTM[0].w*1000),
 +             (int)(pvTM[1].x*1000), (int)(pvTM[1].y*1000), (int)(pvTM[1].z*1000), (int)(pvTM[1].w*1000),
 +             (int)(pvTM[2].x*1000), (int)(pvTM[2].y*1000), (int)(pvTM[2].z*1000), (int)(pvTM[2].w*1000),
@@ -2862,7 +3216,7 @@ index 0000000..32733c5
 +  static INDEX ctFrustumLog = 0;
 +  if( ctFrustumLog<4) {
 +    ctFrustumLog++;
-+    CPrintF( TRANS("SAM3DS B16 FRUSTUM fA=%d fB=%d fC=%d fD=%d near=%d far=%d (milli)\n"),
++    CPrintF( TRANS("SAM3DS B18 FRUSTUM fA=%d fB=%d fC=%d fD=%d near=%d far=%d (milli)\n"),
 +             (int)(fA*1000), (int)(fB*1000), (int)(fC*1000), (int)(fD*1000),
 +             (int)(fNear*1000), (int)(fFar*1000));
 +  }
@@ -3044,7 +3398,7 @@ index 0000000..32733c5
 +{
 +  CTR_ctStageRewinds++;
 +  if( CTR_ctStageRewinds<=8 || (CTR_ctStageRewinds % 64)==0) {
-+    CPrintF( TRANS("SAM3DS B16 RING rewind #%d staged=%d total=%d\n"),
++    CPrintF( TRANS("SAM3DS B18 RING rewind #%d staged=%d total=%d\n"),
 +             (int)CTR_ctStageRewinds, (int)CTR_slStageOff, (int)CTR_slStageTotal);
 +  }
 +}
@@ -3076,6 +3430,16 @@ index 0000000..32733c5
 +  PIX     pixAllocW, pixAllocH; // allocated (POT-padded) dims
 +  ULONG   ulFormat;       // CTR_TF_* code last uploaded
 +  INDEX   iLevels;        // allocated mip levels
++  // Build 18 (patch 24; night-shift/first-frame-texture-verdict.md
++  // section 4): level-0 source texels captured at upload time from the
++  // pre-swizzle linear staging buffer -- texel (0,0) and the centre
++  // texel, as (r,g,b). The WORLDCLIP print reads these back at bind
++  // so a world texture's uploaded CONTENT is in the log for the first
++  // time (Build 17's caps left names 201-402 with no size/CRC/content
++  // evidence at all). Capture only; rendering behaviour unchanged.
++  UBYTE   ubSrc00[3];
++  UBYTE   ubSrcCC[3];
++  BOOL    bHasSrcTexels;
 +};
 +#define CTR_MAXTEXTURES 1024
 +static CTRTexObj  CTR_aTex[CTR_MAXTEXTURES];
@@ -3177,7 +3541,7 @@ index 0000000..32733c5
 +  if( CTR_bWorldClipArmed) return;
 +  CTR_bWorldClipArmed = TRUE;
 +  CTR_ctWorldClip = 0;
-+  CPrintF( TRANS("SAM3DS B16 WORLDCLIP armed (first RenderScene)\n"));
++  CPrintF( TRANS("SAM3DS B18 WORLDCLIP armed (first RenderScene)\n"));
 +}
 +
 +static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
@@ -3280,7 +3644,7 @@ index 0000000..32733c5
 +    const FLOAT fCw =  afMVP[3*4+0]*v0.x + afMVP[3*4+1]*v0.y + afMVP[3*4+2]*v0.z + afMVP[3*4+3];
 +    CTRTexObj *ptxLog = CTR_apBoundTex[0];
 +    if( bLogClip) {
-+      CPrintF( TRANS("SAM3DS B16 CLIPLOG tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
++      CPrintF( TRANS("SAM3DS B18 CLIPLOG tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
 +               (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
 +               (int)(ptxLog!=NULL && ptxLog->bAllocated),
 +               (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
@@ -3292,18 +3656,40 @@ index 0000000..32733c5
 +      // patch 17: same numbers under the WORLDCLIP tag for the first
 +      // draws after the first RenderScene (level geometry): a
 +      // perspective vertex must show z/w in (-1000, 0).
-+      CPrintF( TRANS("SAM3DS B16 WORLDCLIP tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d (milli)\n"),
++      // Build 18 (patch 24; texture-verdict spec section 4): the same
++      // line now also carries vertex 0's staged texcoords (the exact
++      // floats the shader will sample through), texture-matrix row 3,
++      // and the bound texture's upload-time src00/srcCC texels -- the
++      // one line that discriminates all three lavender mechanisms
++      // (upload content vs projective collapse vs late-pass overwrite)
++      // in a single run. Same 8-draw budget; nothing else changes.
++      CPrintF( TRANS("SAM3DS B18 WORLDCLIP tex=%u alloc=%d texon=%d dtest=%d cull=%d v0=(%d,%d,%d) clip=(%d,%d,%d,%d) z/w=%d uv0=(%d,%d,%d,%d) texmtx3=(%d,%d,%d,%d) src00=(%d,%d,%d) srcCC=(%d,%d,%d) (milli)\n"),
 +               (unsigned)(ptxLog!=NULL ? ptxLog->ulName : 0),
 +               (int)(ptxLog!=NULL && ptxLog->bAllocated),
 +               (int)GFX_abTexture[0], (int)GFX_bDepthTest, (int)GFX_eCullFace,
 +               (int)(v0.x*1000), (int)(v0.y*1000), (int)(v0.z*1000),
 +               (int)(fCx*1000), (int)(fCy*1000), (int)(fCz*1000), (int)(fCw*1000),
-+               (int)((fCw!=0.0f ? fCz/fCw : 0.0f)*1000));
++               (int)((fCw!=0.0f ? fCz/fCw : 0.0f)*1000),
++               (int)(pvStage[0].s*1000), (int)(pvStage[0].t*1000),
++               (int)(pvStage[0].r*1000), (int)(pvStage[0].q*1000),
++               (int)(CTR_afTexMtx[0][12]*1000), (int)(CTR_afTexMtx[0][13]*1000),
++               (int)(CTR_afTexMtx[0][14]*1000), (int)(CTR_afTexMtx[0][15]*1000),
++               (int)(ptxLog!=NULL && ptxLog->bHasSrcTexels ? ptxLog->ubSrc00[0] : -1),
++               (int)(ptxLog!=NULL && ptxLog->bHasSrcTexels ? ptxLog->ubSrc00[1] : -1),
++               (int)(ptxLog!=NULL && ptxLog->bHasSrcTexels ? ptxLog->ubSrc00[2] : -1),
++               (int)(ptxLog!=NULL && ptxLog->bHasSrcTexels ? ptxLog->ubSrcCC[0] : -1),
++               (int)(ptxLog!=NULL && ptxLog->bHasSrcTexels ? ptxLog->ubSrcCC[1] : -1),
++               (int)(ptxLog!=NULL && ptxLog->bHasSrcTexels ? ptxLog->ubSrcCC[2] : -1));
 +    }
 +  }
 +  // (patch 17: the GX budget check that used to sit here moved to the
 +  // top of this function -- lane B item B3)
 +  C3D_DrawElements( GPU_TRIANGLES, ctIdx, C3D_UNSIGNED_SHORT, pidxStage);
++  // Build 18 (patch 24): book the draw. Through Build 17 this call
++  // was invisible to the GX budget (no CTR_GxSubmit), which is how a
++  // draw flood filled the command buffer unmeasured -- see
++  // CTR_GxBookDraw in Gfx_CTR.cpp.
++  CTR_GxBookDraw();
 +
 +  // patch 10/F2: serialise the first draw submission of the first
 +  // frame (a GX queue invariant tripped by async overlap can then
@@ -3590,7 +3976,7 @@ index 0000000..32733c5
 +  CTRTexObj *ptx = CTR_FindTex( ulName);
 +  if( ptx==NULL || !ptx->bAllocated) { CTR_ulOrientTexName = 0; return; }
 +  CTR_bOrientReady = TRUE;
-+  CPrintF( TRANS("SAM3DS B16 ORIENT tex=%u size=64x64 crc=%08x\n"),
++  CPrintF( TRANS("SAM3DS B18 ORIENT tex=%u size=64x64 crc=%08x\n"),
 +           (unsigned)ulName,
 +           (unsigned)CTR_OrientCRC32( pubAll, 64*64*4));
 +}
@@ -3600,7 +3986,7 @@ index 0000000..32733c5
 +static void CTR_OrientDrawLog( INDEX iQuad, const CTRVtx *pavQuad)
 +{
 +  for( INDEX i=0; i<4; i++) {
-+    CPrintF( TRANS("SAM3DS B16 ORIENTDRAW q=%d v%d pos=(%d,%d,%d) uv=(%d,%d) tex=%u\n"),
++    CPrintF( TRANS("SAM3DS B18 ORIENTDRAW q=%d v%d pos=(%d,%d,%d) uv=(%d,%d) tex=%u\n"),
 +             (int)iQuad, (int)i,
 +             (int)(pavQuad[i].x*1000), (int)(pavQuad[i].y*1000), (int)(pavQuad[i].z*1000),
 +             (int)(pavQuad[i].s*1000), (int)(pavQuad[i].t*1000),
@@ -3618,7 +4004,7 @@ index 0000000..32733c5
 +  if( !CTR_bOrientReady) CTR_BuildOrientTexture();
 +  CTRTexObj *ptx = CTR_bOrientReady ? CTR_FindTex( CTR_ulOrientTexName) : NULL;
 +  if( ptx==NULL || !ptx->bAllocated) {
-+    CPrintF( TRANS("SAM3DS B16 ORIENT frame=%d quads=0 tex=%u\n"),
++    CPrintF( TRANS("SAM3DS B18 ORIENT frame=%d quads=0 tex=%u\n"),
 +             (int)ctOrientFrames, (unsigned)CTR_ulOrientTexName);
 +    return;
 +  }
@@ -3703,7 +4089,7 @@ index 0000000..32733c5
 +
 +  // ORIENTLOG item 4: per-frame heartbeat -- a quad missing from the
 +  // photo is distinguishable from a draw missing from the log.
-+  CPrintF( TRANS("SAM3DS B16 ORIENT frame=%d quads=3 tex=%u\n"),
++  CPrintF( TRANS("SAM3DS B18 ORIENT frame=%d quads=3 tex=%u\n"),
 +           (int)ctOrientFrames, (unsigned)CTR_ulOrientTexName);
 +}
 +
@@ -3721,7 +4107,7 @@ index 0000000..32733c5
 +  static INDEX ctB7GenLogged = 0;
 +  if( ctB7GenLogged<40) {
 +    ctB7GenLogged++;
-+    CPrintF( TRANS("SAM3DS B16 texgen name=%u\n"), (unsigned)ulTexObject);
++    CPrintF( TRANS("SAM3DS B18 texgen name=%u\n"), (unsigned)ulTexObject);
 +  }
 +}
 +
@@ -3772,7 +4158,7 @@ index 0000000..32733c5
 +  if( pulTexture==NULL || pixWidth<=0 || pixHeight<=0) {
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B16 upload dropped: bad source (data=%p %dx%d)\n"),
++      CPrintF( TRANS("SAM3DS B18 upload dropped: bad source (data=%p %dx%d)\n"),
 +               (void*)pulTexture, (int)pixWidth, (int)pixHeight);
 +    }
 +    return;
@@ -3784,7 +4170,7 @@ index 0000000..32733c5
 +    // backend would upload into texture 0, i.e. nowhere, too)
 +    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B16 upload dropped: nothing bound on unit %d\n"),
++      CPrintF( TRANS("SAM3DS B18 upload dropped: nothing bound on unit %d\n"),
 +               (int)GFX_iActiveTexUnit);
 +    }
 +    return;
@@ -3808,7 +4194,7 @@ index 0000000..32733c5
 +    static INDEX ctB16TexPadLogged = 0;
 +    if( ctB16TexPadLogged<20) {
 +      ctB16TexPadLogged++;
-+      CPrintF( TRANS("SAM3DS B16 texpad %dx%d -> %dx%d (citro3d min axis 8)\n"),
++      CPrintF( TRANS("SAM3DS B18 texpad %dx%d -> %dx%d (citro3d min axis 8)\n"),
 +               (int)pixWidth, (int)pixHeight,
 +               (int)Max( pixPW, (PIX)8), (int)Max( pixPH, (PIX)8));
 +    }
@@ -3903,6 +4289,18 @@ index 0000000..32733c5
 +        pubDst[3] = pubPx[0];   // R
 +      }
 +    }
++    // Build 18 (patch 24): capture level 0's (0,0) and centre texels
++    // from this pre-swizzle linear buffer (bytes are A,B,G,R; stored
++    // as r,g,b) -- the generalisation of patch 17's ORIENT corner
++    // readback from tex 1 to every texture, per the texture-verdict
++    // spec section 4. Two texel reads per upload; no rendering change.
++    if( iLevel==0) {
++      const UBYTE *pub00 = pubLin;
++      const UBYTE *pubCC = pubLin + ((size_t)(pixLH/2)*pixLW + (pixLW/2))*4;
++      ptx->ubSrc00[0] = pub00[3]; ptx->ubSrc00[1] = pub00[2]; ptx->ubSrc00[2] = pub00[1];
++      ptx->ubSrcCC[0] = pubCC[3]; ptx->ubSrcCC[1] = pubCC[2]; ptx->ubSrcCC[2] = pubCC[1];
++      ptx->bHasSrcTexels = TRUE;
++    }
 +    // swizzle + upload via citro3d (never write texture memory directly)
 +    const size_t slLevel = C3D_TexCalcLevelSize( ptx->tex.size, iLevel);
 +    // patch 10/F1: cross-check citro3d's level size against the tiled
@@ -3960,12 +4358,12 @@ index 0000000..32733c5
 +        aiStg[iC][0] = pubT[3]; aiStg[iC][1] = pubT[2];
 +        aiStg[iC][2] = pubT[1]; aiStg[iC][3] = pubT[0];
 +      }
-+      CPrintF( TRANS("SAM3DS B16 ORIENT src TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
++      CPrintF( TRANS("SAM3DS B18 ORIENT src TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
 +               aiSrc[0][0], aiSrc[0][1], aiSrc[0][2], aiSrc[0][3],
 +               aiSrc[1][0], aiSrc[1][1], aiSrc[1][2], aiSrc[1][3],
 +               aiSrc[2][0], aiSrc[2][1], aiSrc[2][2], aiSrc[2][3],
 +               aiSrc[3][0], aiSrc[3][1], aiSrc[3][2], aiSrc[3][3]);
-+      CPrintF( TRANS("SAM3DS B16 ORIENT stg TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
++      CPrintF( TRANS("SAM3DS B18 ORIENT stg TL=(%d,%d,%d,%d) TR=(%d,%d,%d,%d) BL=(%d,%d,%d,%d) BR=(%d,%d,%d,%d)\n"),
 +               aiStg[0][0], aiStg[0][1], aiStg[0][2], aiStg[0][3],
 +               aiStg[1][0], aiStg[1][1], aiStg[1][2], aiStg[1][3],
 +               aiStg[2][0], aiStg[2][1], aiStg[2][2], aiStg[2][3],
@@ -4072,7 +4470,7 @@ index 0000000..32733c5
 +  static INDEX ctB7BindBad = 0;
 +  if( CTR_apBoundTex[GFX_iActiveTexUnit]==NULL && ctB7BindBad<40) {
 +    ctB7BindBad++;
-+    CPrintF( TRANS("SAM3DS B16 bind unresolved tex name=%u (unit %d)\n"),
++    CPrintF( TRANS("SAM3DS B18 bind unresolved tex name=%u (unit %d)\n"),
 +             (unsigned)ulTexObject, (int)GFX_iActiveTexUnit);
 +  }
 +  MimicTexParams_CTR( tpLocal);
@@ -4446,7 +4844,7 @@ index 14d5fbf..a54aeee 100644
    ERRORCODE(ENOTDIR           , "ENOTDIR"),
    ERRORCODE(ELOOP             , "ELOOP"),
 diff --git a/Sources/Engine/Network/Network.cpp b/Sources/Engine/Network/Network.cpp
-index 7202cac..e8b934f 100644
+index 7202cac..c94d751 100644
 --- a/Sources/Engine/Network/Network.cpp
 +++ b/Sources/Engine/Network/Network.cpp
 @@ -658,14 +658,26 @@ void CNetworkTimerHandler::HandleTimer(void)
@@ -4478,6 +4876,49 @@ index 7202cac..e8b934f 100644
    } CTSTREAM_END;
  #endif
  }
+@@ -1030,6 +1042,10 @@ void CNetworkLibrary::StartPeerToPeer_t(const CTString &strSessionName,
+     ga_World.Load_t(fnmWorld);
+     // delete all entities that don't fit given spawn flags
+     ga_World.FilterEntitiesBySpawnFlags(ga_sesSessionState.ses_ulSpawnFlags);
++  // SAM3DS (patch 23, Build 17): game-on stage marker S0 -- the
++  // world is loaded and filtered; everything after this in
++  // StartSession_t is the un-instrumented void Build 16 died in.
++  Sam3DSStage("S0 load-returned/filter-done");
+   } catch(char *) {
+     ga_fnmWorld = CTString("");
+     _cmiComm.Server_Close();
+@@ -1044,6 +1060,8 @@ void CNetworkLibrary::StartPeerToPeer_t(const CTString &strSessionName,
+   // initialize server
+   try {
+     ga_srvServer.Start_t();
++  // SAM3DS (patch 23, Build 17): game-on stage marker S1.
++  Sam3DSStage("S1 server-started");
+   } catch (char *) {
+     ga_World.DeletePredictors();
+     ga_World.Clear();
+@@ -1061,6 +1079,11 @@ void CNetworkLibrary::StartPeerToPeer_t(const CTString &strSessionName,
+   // initialize session state
+   try {
+     ga_sesSessionState.Start_t(-1);
++  // SAM3DS (patch 23, Build 17): game-on stage marker S3 -- the
++  // session state is connected at the server (player entity
++  // creation / first server processing happens in and after this
++  // call; the audit's #1 suspect is the player-init precache).
++  Sam3DSStage("S3 session-started");
+   } catch (char *strError) {
+     (void)strError;
+     RemoveTimerHandler();
+@@ -1088,6 +1111,10 @@ void CNetworkLibrary::StartPeerToPeer_t(const CTString &strSessionName,
+   // start timer sync anew
+   ga_ctTimersPending = 0;
+   FinishCRCGather();
++  // SAM3DS (patch 23, Build 17): game-on stage marker S4 --
++  // StartSession_t is done; the next allocation failure is in the
++  // game loop (first tick / first view), not in session start.
++  Sam3DSStage("S4 startsession-done");
+   CPrintF( TRANS("  started.\n"));
+ }
+ 
 diff --git a/Sources/Engine/Templates/BSP.cpp b/Sources/Engine/Templates/BSP.cpp
 index ee781d3..3c76f26 100755
 --- a/Sources/Engine/Templates/BSP.cpp
@@ -4590,7 +5031,7 @@ index 4510d41..444af28 100755
  
  
 diff --git a/Sources/Engine/World/WorldIO.cpp b/Sources/Engine/World/WorldIO.cpp
-index 19a3722..235ba15 100644
+index 19a3722..2c4af2f 100644
 --- a/Sources/Engine/World/WorldIO.cpp
 +++ b/Sources/Engine/World/WorldIO.cpp
 @@ -15,6 +15,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -4609,7 +5050,7 @@ index 19a3722..235ba15 100644
 +  // SAM3DS patch 17 (Build 11, lane-b-level-audit.md marker d1): LOAD
 +  // brackets -- a New Game attempt must be provable from the log
 +  // whichever way it ends (success below, throw -> LOAD FAILED).
-+  CPrintF( TRANS("SAM3DS B16 LOAD begin world=%s\n"), (const char *)fnmWorld);
++  CPrintF( TRANS("SAM3DS B18 LOAD begin world=%s\n"), (const char *)fnmWorld);
 +  // SAM3DS (patch 20, Build 14): open the allocation-registry window
 +  // for the whole load (brushes + dictionary + entity creation +
 +  // state read) so FreeMemory/ResizeMemory can cross-check every
@@ -4626,7 +5067,7 @@ index 19a3722..235ba15 100644
    }
 +
 +  Sam3DSRegWindow(FALSE);
-+  CPrintF( TRANS("SAM3DS B16 LOAD state done / game on (freeguard skipped=%d)\n"),
++  CPrintF( TRANS("SAM3DS B18 LOAD state done / game on (freeguard skipped=%d)\n"),
 +           (int)Sam3DSFreeGuardSkipped());
 +  // SAM3DS (patch 22, Build 16): FREEGUARD v5 per-class uncapped
 +  // counters at state done (the exit print is in SubMain).
@@ -4634,7 +5075,7 @@ index 19a3722..235ba15 100644
 +
 +  } catch (char *strError) {
 +    Sam3DSRegWindow(FALSE);
-+    CPrintF( TRANS("SAM3DS B16 LOAD FAILED: %s\n"), strError);
++    CPrintF( TRANS("SAM3DS B18 LOAD FAILED: %s\n"), strError);
 +    throw;
 +  }
  }
@@ -4645,7 +5086,7 @@ index 19a3722..235ba15 100644
    // read the world brushes from the file
    ReadBrushes_t(pistrm);
 +  // SAM3DS patch 17: brushes are in (the memory-risk phase is past)
-+  CPrintF( TRANS("SAM3DS B16 LOAD brushes done\n"));
++  CPrintF( TRANS("SAM3DS B18 LOAD brushes done\n"));
    // read current world state from the file
    ReadState_t(pistrm);
    pistrm->ExpectID_t("WEND"); // 'world end'
@@ -4672,11 +5113,11 @@ index 19a3722..235ba15 100644
 +  // stamp every 32 entities for entities 0..511 and every 128
 +  // thereafter (~24 lines for a 1585-entity world -- volume stays
 +  // sane while the early danger window narrows 4x).
-+  CPrintF( TRANS("SAM3DS B16 LOAD state begin entities=%d\n"), (int)ctEntities);
++  CPrintF( TRANS("SAM3DS B18 LOAD state begin entities=%d\n"), (int)ctEntities);
    // for each entity
    {for(INDEX iEntity=0; iEntity<ctEntities; iEntity++) {
 +    if( (iEntity<512) ? ((iEntity&31)==0) : ((iEntity&127)==0)) {
-+      CPrintF( TRANS("SAM3DS B16 LOAD state entity %d/%d\n"),
++      CPrintF( TRANS("SAM3DS B18 LOAD state entity %d/%d\n"),
 +               (int)iEntity, (int)ctEntities);
 +    }
 +    // SAM3DS (patch 21, Build 15): read-context ordinal for the
@@ -4687,7 +5128,7 @@ index 19a3722..235ba15 100644
      wo_cenAllEntities[iEntity].Read_t(istr);
      CallProgressHook_t(FLOAT(iEntity)/ctEntities);
 diff --git a/Sources/Entities/Trigger.es b/Sources/Entities/Trigger.es
-index f09cb21..dd01b51 100644
+index f09cb21..c11adcf 100644
 --- a/Sources/Entities/Trigger.es
 +++ b/Sources/Entities/Trigger.es
 @@ -55,9 +55,33 @@ components:
@@ -4714,7 +5155,7 @@ index f09cb21..dd01b51 100644
 +      return;
 +    }
 +    bSam3DSLayoutPrinted = TRUE;
-+    CPrintF("SAM3DS B16 LAYOUT sizeof(EventEType)=%d offsetof(CTrigger,m_strMessage)=%d sizeof(CTrigger)=%d\n",
++    CPrintF("SAM3DS B18 LAYOUT sizeof(EventEType)=%d offsetof(CTrigger,m_strMessage)=%d sizeof(CTrigger)=%d\n",
 +      (int)sizeof(EventEType),
 +      (int)_offsetof(CTrigger, m_strMessage),
 +      (int)sizeof(CTrigger));
@@ -4734,15 +5175,59 @@ index f09cb21..dd01b51 100644
      InitAsEditorModel();
      SetPhysicsFlags(EPF_MODEL_IMMATERIAL);
      SetCollisionFlags(ECF_IMMATERIAL);
+diff --git a/Sources/GameMP/Game.cpp b/Sources/GameMP/Game.cpp
+index c78cd7b..1ddef41 100755
+--- a/Sources/GameMP/Game.cpp
++++ b/Sources/GameMP/Game.cpp
+@@ -792,6 +792,14 @@ void CGameTimerHandler::HandleTimer(void)
+ 
+ void CGame::GameHandleTimer(void)
+ {
++  // SAM3DS (patch 23, Build 17): game-on stage marker S5 -- first
++  // in-game timer tick only (first tick = music start, entity
++  // first-tick code, first prediction pass).
++  { static BOOL sam3ds_bS5 = FALSE;
++    if( gm_bGameOn && !sam3ds_bS5) {
++      sam3ds_bS5 = TRUE;
++      Sam3DSStage("S5 first-tick");
++    } }
+   // if direct input is active
+   if( _pInput->IsInputEnabled() && !gm_bMenuOn)
+   {
+@@ -2178,10 +2186,23 @@ void CGame::GameRedrawView( CDrawPort *pdpDrawPort, ULONG ulFlags)
+     }
+   }
+ 
++  // SAM3DS (patch 23, Build 17): game-on stage marker S6 -- first
++  // in-game view redraw only (the audit acquitted pretouch by
++  // config, but the marker pair proves it in the log either way).
++  { static BOOL sam3ds_bS6 = FALSE;
++    if( gm_bGameOn && !sam3ds_bS6) {
++      sam3ds_bS6 = TRUE;
++      Sam3DSStage("S6 first-view begin");
++    } }
+   if( ulFlags) {
+     // pretouch memory if required (only if in game mode, not screengrabbing or profiling!)
+     SE_PretouchIfNeeded();
+   }
++  { static BOOL sam3ds_bS6p = FALSE;
++    if( gm_bGameOn && !sam3ds_bS6p) {
++      sam3ds_bS6p = TRUE;
++      Sam3DSStage("S6 pretouch-done");
++    } }
+ 
+   // if game is started and computer isn't on
+   //BOOL bClientJoined = FALSE;
 diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
 new file mode 100644
-index 0000000..0c4fc8c
+index 0000000..01b4c37
 --- /dev/null
 +++ b/Sources/SeriousSam/BootMark3DS.cpp
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,120 @@
 +#include <Engine/Base/SDL/BootMark3DS.h>
 +#ifdef PLATFORM_3DS
 +#include <3ds/svc.h>
++#include <3ds/gpu/gpu.h>   // Build 18: gpuCmdBuf* globals for the BREAK line
 +// Build 5: gates the svcBreak logger -- set once the boot ctor has
 +// run (SD mounted, logging safe). A break before that must break
 +// immediately, without touching the filesystem.
@@ -4754,7 +5239,7 @@ index 0000000..0c4fc8c
 +  // file is appended across runs, so the banner also separates runs).
 +  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
 +  if (f != NULL) {
-+    fprintf(f, "SAM3DS BUILD 16 (short-enum fix + stream fix + guard v5)\n");
++    fprintf(f, "SAM3DS BUILD 18 (cmdbuf budget fix + texture verdict instrumentation)\n");
 +    fflush(f);
 +    fclose(f);
 +  }
@@ -4777,7 +5262,7 @@ index 0000000..0c4fc8c
 +
 +void Sam3dsDeathLog(const char *strLine)
 +{
-+  FILE *f = fopen("sdmc:/sam3ds/build16.log", "a");
++  FILE *f = fopen("sdmc:/sam3ds/build18.log", "a");
 +  if (f == NULL) return;
 +  fputs(strLine, f);
 +  fflush(f);
@@ -4796,10 +5281,17 @@ index 0000000..0c4fc8c
 +extern "C" void __wrap_svcBreak(UserBreakType breakReason)
 +{
 +  if (sam3ds_bBreakLogReady) {
-+    char strBuf[160];
++    // Build 18 (patch 24, crash-analysis-build17.md section 9 item 3):
++    // carry the three gpuCmdBuf* globals in the line. Build 17's dump
++    // proved its break was a full command buffer only by elimination
++    // (the exact offset was clobbered before the dump); with these in
++    // the log line, any future GPUCMD guard death names its own fill
++    // level. Buffer pointer printed as an address, never dereferenced.
++    char strBuf[256];
 +    snprintf(strBuf, sizeof(strBuf),
-+             "SAM3DS BREAK type=%d (libctru svcBreak -- a panic guard fired)\n",
-+             (int)breakReason);
++             "SAM3DS BREAK type=%d (libctru svcBreak -- a panic guard fired) cmdbuf=%p off=%u size=%u\n",
++             (int)breakReason, (void*)gpuCmdBuf,
++             (unsigned)gpuCmdBufOffset, (unsigned)gpuCmdBufSize);
 +    Sam3dsDeathLog(strBuf);
 +  }
 +  __real_svcBreak(breakReason);
@@ -4809,7 +5301,7 @@ index 0000000..0c4fc8c
 +}
 +
 +/* Strong override of newlib's __assert_func (a weak symbol there):
-+ * name the assertion in build16.log, then take the stock abort path.
++ * name the assertion in build18.log, then take the stock abort path.
 + * Verified to win at link time via nm on the Build 4 ELF (see
 + * phase2/work-log.md); the fallback would be -Wl,--wrap=__assert_func. */
 +extern "C" void __assert_func(const char *file, int line,
@@ -4902,7 +5394,7 @@ index 78b7ce6..4c3f2fb 100644
    SE_UpdateWindowHandle( _hwndMain);
    _pixLastSizeI = pixSizeI;
 diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
-index 35cf583..faadb57 100755
+index 35cf583..da63309 100755
 --- a/Sources/SeriousSam/SeriousSam.cpp
 +++ b/Sources/SeriousSam/SeriousSam.cpp
 @@ -14,6 +14,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -5040,8 +5532,8 @@ index 35cf583..faadb57 100755
 +  // raw relative opens that bypass the stream layer (splash.bmp, ...).
 +  chdir("sdmc:/sam3ds/data");
 +  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
-+  // i.e. sdmc:/sam3ds/build16.log with the 3DS user dir.
-+  _strLogFile = "build16";
++  // i.e. sdmc:/sam3ds/build18.log with the 3DS user dir.
++  _strLogFile = "build18";
 +#endif
 +
  #ifdef PLATFORM_UNIX
@@ -5223,7 +5715,7 @@ index 35cf583..faadb57 100755
 +    if( !bMenuActive && _gmRunningGameMode==GM_NONE
 +        && (_pGame->gm_csConsoleState==CS_OFF || _pGame->gm_csConsoleState==CS_TURNINGOFF)) {
 +      StartMenus();
-+      CPrintF( TRANS("SAM3DS B16 menus started (per-frame gate)\n"));
++      CPrintF( TRANS("SAM3DS B18 menus started (per-frame gate)\n"));
 +    }
 +#endif
      // notify game whether menu is active
@@ -5239,7 +5731,7 @@ index 35cf583..faadb57 100755
 +  // SAM3DS (patch 22, Build 16): FREEGUARD v5 per-class uncapped
 +  // counters at exit (the state-done print is in CWorld::Load_t).
 +  // Printed here, before End() tears the engine/console down, so
-+  // the line actually reaches build16.log on a clean quit.
++  // the line actually reaches build18.log on a clean quit.
 +  Sam3DSPrintGuardCounts("exit");
 +#endif
 +
@@ -5259,7 +5751,7 @@ index 35cf583..faadb57 100755
  int main(int argc, char **argv)
  {
 +  SAM3DS_BOOTMARK("M1-main");
-+  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build16.log
++  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build18.log
    #ifdef BETAEXPIRE
      // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
      check_beta();
@@ -5328,7 +5820,7 @@ index 35cf583..faadb57 100755
 +    // SAM3DS (patch 12): a NULL vp_hWnd makes CViewPort::SwapBuffers()
 +    // a no-op and silently kills frame pairing (Builds 3-5). Print the
 +    // handles so the state is on record in every future log.
-+    CPrintF( TRANS("SAM3DS B16 canvas: hwndMain=%p vp_hWnd=%p\n"),
++    CPrintF( TRANS("SAM3DS B18 canvas: hwndMain=%p vp_hWnd=%p\n"),
 +             (void*)_hwndMain,
 +             (pvpViewPort!=NULL) ? (void*)pvpViewPort->vp_hWnd : NULL);
 +#endif

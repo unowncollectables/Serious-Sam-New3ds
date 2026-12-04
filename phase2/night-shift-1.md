@@ -405,6 +405,152 @@ groundwork + TSE packaging analysis -> morning report by 07:00.
   controls verdict + a clean quit to capture the exit
   counts line) instead of ending at the old fatal.
 
+## Build 16 Azahar retest — ROOT CAUSE VERDICT (evidence-20261204-092220)
+- **THE ENUM FIX IS PROVEN IN AZAHAR:** LAYOUT line exact
+  (EventEType=4, m_strMessage=320, CTrigger=384); the state read
+  ran all 1585 entities with **ZERO FREEGUARD interventions —
+  counts at state done: insane=0 regsize=0 neighbour=0
+  total-skipped=0** (Build 15: 20,693 skips, 56 Trigger/Message
+  catches). "LOAD state done / game on (freeguard skipped=0)".
+  The 5-build sprayer saga is closed at the root: it was the
+  property reader's 4-byte enum store stomping the low byte of
+  the adjacent string pointer under short-enum ABI.
+- **Stream fix proven too:** no "stream handling is not enabled"
+  anywhere; Book.tex misses are the tolerated errno kind only.
+- **NEW WALL (post-load, seconds after game-on): FatalError:
+  Not enough memory!** — before any world frame (no WORLDCLIP,
+  no post-load HB). The failing allocation is unidentified; the
+  log carries no size/caller. Azahar-vs-hardware is OPEN: the
+  emulated heap may differ from the hardware 178 MB profile, and
+  no hardware build has ever survived to this point. Build 17
+  dispatched: AllocMemory failure hook (size + caller + sbrk
+  watermark) + game-on stage markers, to name the allocation;
+  plus a source audit of the game-on path's big allocations.
+- Controls verdict still pending: the guest died before the
+  in-game key segment could mean anything (shot-2 = Azahar title
+  list, keys landed in its filter box — cosmetic).
+
+## Build 17 result — SHIPPED (patch 23): the OOM NAMED and FIXED
+- Audit first (`night-shift/gameon-alloc-audit.md`): the
+  fatal's UNSIZED string exists at exactly one site — the C++
+  new-handler (Memory.cpp:70) — so the failing allocation went
+  through `operator new`, never `AllocMemory` (whose failures
+  print the sized variant). Ranked suspects: player-init
+  precache burst, first-tick music load, predictor
+  duplication, first-frame renderer (demoted — no WORLDCLIP).
+  Book.tex retry acquitted as a cause (KB-scale temporaries;
+  the one stock object is created once, held by the stock).
+- Instrumentation: operator new/new[] interposed in
+  Memory.cpp (libstdc++'s are weak archive symbols; the
+  executable's definitions win — verified `T` in the ELF);
+  on failure, ALLOCFAIL prints size + caller RA + sbrk
+  watermark + mallinfo + REGWINDOW live count + a ≥256 KB
+  big-alloc ring BEFORE the FatalError. Same report wired
+  into AllocMemory/ResizeMemory/NewHandler. Stage markers
+  S0/S1/S3/S4 (StartSession_t), S5 (first tick), S6 (first
+  view) via Sam3DSStage. FREEGUARD v5 untouched; all Build
+  16 fixes kept. Title UniqueId 0x53A12, CTR-P-SAM18, title
+  0x00040000053A1200.
+- **Instrumented run (evidence-20261204-095427; pre-fix log
+  preserved at azahar-run/evidence-build17-prefix/):**
+  state read clean again (guard counts all zero, LAYOUT
+  exact), then:
+  `ALLOCFAIL site=operator new[] size=134217728
+  caller=0x122ccc stage=S3 session-started arena=25399296
+  inuse=23873088 freearena=1526208 reglive=21733`.
+  addr2line: caller = **CTMemoryStream::CTMemoryStream()**.
+  134217728 = 128 MiB = `_ulMaxLenghtOfSavingFile`
+  (Stream.cpp:49): EVERY CTMemoryStream pre-allocates a
+  128 MiB buffer in its ctor (Stream.cpp:1230) — a PC
+  virtual-memory assumption. The first one created after
+  game-on is FinishCRCGather's CRC-list stream
+  (Network.cpp:2524, end of StartSession_t — the S3→S4
+  window), holding a few KB. Azahar's .3dsx heap is only
+  25.4 MB total (arena == heapspan, cannot grow); on
+  hardware's 178 MB profile the same alloc would have eaten
+  72% of the heap for a scratch buffer. None of the audit's
+  top-3 suspects fired — the instrumentation named a fourth
+  thing, which is what it was for.
+- **FIX LANDED IN BUILD 17 (convicted, not speculative):**
+  CTMemoryStream initial capacity on PLATFORM_3DS is now
+  256 KB (other platforms keep stock 128 MB), and Write_t
+  GROWS the buffer by doubling when a write would pass the
+  end — stock Write_t is a raw memcpy with no bounds check,
+  safe only because of the pre-allocation; the class was
+  always documented as "dynamically resizing", it just
+  never resized. Legitimately large state streams still
+  grow to fit; nothing is capped.
+- **Verification run (evidence-20261204-100534):** the
+  FIXED build ran the whole ladder — S0→S1→S3→S4→S5→S6,
+  WORLDCLIP armed, **first RenderScene ever**, world
+  frames streaming, ZERO ALLOCFAIL/FatalError, guest still
+  alive at heartbeat frame 3000+ when the harness ended
+  the run; shot-2 shows the in-world view + HUD. The view
+  renders flat-purple in Azahar (texture correctness =
+  queue item 3, next lane; WORLDCLIP shows textures bound,
+  texon=1). Controls verdict STILL pending (the key script
+  is menu navigation + A presses; no movement keys were
+  driven — first hardware run remains the controls test).
+- PUSH STAGED ONLY: repo-push/sam-build17.paths (10 paths)
+  copied into repo-push/sam/; NOT pushed — joins Builds
+  15/16 in Nate's gated morning queue. No push attempted.
+- **For hardware to verdict:** Build 17 CIA on Nate's unit
+  — install → New Game → Tourist → Hatshepsut → expect
+  frames past game-on (the first hardware world view), the
+  Controls0.ctl preset exercised for real, and the
+  memory-stream growth path under play. build17.log back
+  either way.
+
+## First-frame texture verdict (night-shift/first-frame-texture-verdict.md)
+- Build 17's Azahar world frames: geometry + per-face shading
+  correct, but every surface samples ONE constant lavender
+  colour (mean ~(181,156,205)) x per-face shade; HUD/NETRICSA
+  text renders as black bars (same signature). Proven NOT
+  per-texture-average collapse (level .tex averages are warm
+  sandstone; (0,0) texels are browns/greys) and NOT fog/constant
+  override (wrapper has no fog; shade variation is real).
+- Ranked mechanisms: (1) load-burst upload content failure
+  (world textures upload during the state read, unlike menu's
+  boot uploads), (2) projective TexCoord4 handling on the
+  RenderScene path (never logged), (3) a shade/reflection pass
+  overwriting instead of modulating. Assessed ~75% port bug /
+  25% Azahar artifact. NO mechanism is provable from tonight's
+  log alone (texgen/F1-upload logging caps exhausted before
+  RenderScene).
+- Settling observation: Nate's Build 17 HARDWARE photo at
+  Hatshepsut game-on. Sandstone = Azahar artifact; lavender +
+  black bars = port bug. Build 18 spec written in the verdict
+  doc (WORLDCLIP extended with uv0/texmtx-row-3/upload-time
+  texel readback — discriminates all three mechanisms in one
+  run).
+
+## SHIFT CLOSE-OUT (coordinator 2, ~05:25 EST)
+Queue disposition:
+1. Sprayer: CONVICTED (short-enum ABI stomp, Lane J), FIXED
+   (-fno-short-enums, Build 16), PROVEN in Azahar (zero guard
+   interventions across all 1585 entities; Build 15 needed
+   20,693 skips for the same read).
+2. Completed load: DONE — and surpassed: Build 17 survives
+   game-on and RENDERS WORLD FRAMES in Azahar (the post-load
+   128 MiB CTMemoryStream pre-allocation that killed Build 16's
+   run is fixed: 256 KB initial + doubling growth).
+3. First-frame rendering: frames exist; texture correctness is
+   the open item, characterised + Build 18 spec ready; the
+   hardware photo on Build 17 settles Azahar-vs-port.
+4. Playability: controls preset authored/parser-verified/staged
+   (hardware verdict pending — needs Nate's hands); TSE
+   packaging analysis complete (recommendation: separate TSE
+   CIA + sdmc:/sam3ds-tse/ root); Terrain B4 fix shipped in
+   Build 16 (no TFE level affected; first TSE/mod terrain world
+   is the beneficiary).
+5. Housekeeping: Builds 15/16/17 CIA + .3dsx + test cards in
+   builds/; pushes STAGED ONLY (sam-build15b.paths = the gated
+   one from coordinator 1 — Nate's morning one-tap;
+   sam-build16.paths, sam-build17.paths staged tonight, not
+   attempted). Harness fixes (realpath + exact-PID Azahar
+   cleanup) applied permanently to tools/azahar-sam.sh.
+Morning report delivered by coordinator 2 as its final message.
+
 ## Iterations
 - Azahar load test attempt 1 (Build 15): FAILED TO BOOT — the
   coordinator passed a relative ROM path; the script launches
@@ -425,3 +571,124 @@ groundwork + TSE packaging analysis -> morning report by 07:00.
   items explicitly include builds + pushes) is the authorization
   to proceed; if a tool-level gate fires on a specific command,
   log it here and route around rather than stalling.
+
+---
+
+# Day 2 — Build 18 (Dec 4, 2026, daytime session)
+
+## Build 18 result — SHIPPED (patch 24): budget the resource that ran out
+
+Input: Build 17's HARDWARE run (hardware-verdict-build17.md)
+plus its crash dump (crash-analysis-build17.md). Build 17
+was the port's best run ever — clean load (1585 entities,
+zero guard skips), ~6,300-6,600 in-world frames — then died
+at ~frame 7,500 to a deliberate svcBreak(USERBREAK_PANIC)
+from libctru GPUCMD_AddInternal's guard (gpu.c:28): the
+65,536-word citro3d command buffer was within 2 words of
+full when C3Di_EffectBind wrote a routine 2-word
+GPUREG_DEPTHMAP_SCALE. Chain proven from the dump:
+GPUCMD_Add <- C3Di_EffectBind <- C3Di_UpdateContext <-
+C3D_DrawElements <- ctr_DrawElements. Root cause: the
+Build 5 GX budget counts GX QUEUE submissions, and
+ctr_DrawElements never books one — a draw flood (~450-800
+draws, >=42 MB staged, the five RING rewinds) filled the
+one buffer nobody measured. Ring code EXONERATED (its
+rewinds were the same flood from the staging side); not
+touched.
+
+- THE FIX (Gfx_CTR.cpp, CTR_GxBudgetCheck — already called
+  at every draw entry): also test libctru's public
+  gpuCmdBufOffset against a high-water mark (75% of the
+  live buffer = the analysis's 0xC000 of the stock
+  0x10000 words) and call C3D_FrameSplit(0), citro3d's
+  intended mid-frame release valve — submits the
+  accumulated list, drawing continues in the same frame.
+  No repaint, no clear, no pairing risk; strictly safer
+  than the queue force-cycle, which stays unchanged. Safe
+  at every existing call site for that reason (draw entry
+  runs before staging; FrameSplit is a no-op at offset 0);
+  no site needed a guard.
+- HEADROOM ONLY (labelled as such, not the fix): C3D_Init
+  command buffer 0x40000 -> 0x100000 bytes (256K words,
+  +768 KB linear heap). High-water is now 0x30000 words.
+- BOOKING: CTR_GxBookDraw() called once per
+  ctr_DrawElements (the booking draws never had).
+  Heartbeat now reads: HB frame=.. gxsub=.. rebegins=..
+  draws=<lifetime> cmdbuf=<ended frame's fill>/<size>
+  splits=<lifetime FrameSplits>. The cmdbuf numbers are
+  snapshotted at CTR_EndFrame entry (FrameEnd zeroes the
+  globals before the heartbeat prints).
+- FORENSICS: __wrap_svcBreak's BREAK line now carries
+  cmdbuf=%p off=%u size=%u (crash analysis section 9.3 —
+  Build 17's exact offset was clobbered pre-dump and had
+  to be proven by elimination; the next one names itself).
+- TEXTURE INSTRUMENTATION (first-frame-texture-verdict.md
+  section 4, verbatim scope): UploadTexture_CTR captures
+  level-0 texel (0,0) and the centre texel from the
+  pre-swizzle linear staging buffer onto the texture
+  object (patch 17's ORIENT readback generalised from
+  tex 1 to every texture); the WORLDCLIP line (same
+  8-draw budget) now appends uv0=(s,t,r,q of staged
+  vertex 0) texmtx3=(row 3) src00=(r,g,b) srcCC=(r,g,b).
+  Capture only; rendering behaviour unchanged.
+- Kept from Build 17: enum fix, stream fixes, FREEGUARD
+  v5, memorystream fix, LAYOUT line. Rebrand B17 -> B18
+  complete (48 B18 strings in ELF, 0 B17); banner
+  "SAM3DS BUILD 18"; log build18.log; the stale console
+  first line ("Serious Sam 3DS Build 16" in Build 17's
+  log) now says Build 18. Title: UniqueId 0x53A13,
+  CTR-P-SAM19, title 0x00040000053A1300 (verified in-file,
+  same profile as Build 17's CIA: title x5 word-swapped /
+  x2 BE, SAM19 present, SAM18 absent). ELF preserved
+  phase2/runs/ssam-tfe-BUILD18.elf. C3D_FrameSplit and
+  CTR_GxBookDraw are T in the ELF; gpuCmdBufOffset
+  referenced.
+
+## Azahar smoke (evidence-20261204-145642) — honest weight
+
+Full ladder in Azahar: clean load (freeguard skipped=0,
+insane=0 regsize=0 regmiss=117 — the deterministic count,
+LAYOUT exact), S0-S6, WORLDCLIP armed, guest ALIVE at
+heartbeat frame 6000 when the harness ended the run; zero
+BREAK / ALLOCFAIL / FatalError / cmdsplit. The new gauges
+read sane and bounded: draws booked (141,289 lifetime by
+frame 6000), per-frame cmdbuf fill 2,620-4,860 of 262,144
+words, splits=0 (nothing came near the 196,608-word
+high-water in the scripted view).
+
+What this does NOT prove: the fix under flood. Build 17's
+fatal burst took ~6,300 HARDWARE frames and a draw-dense
+view change; Azahar's scripted run never reproduces that
+burst, so "didn't break in Azahar" is WEAK evidence. The
+strong evidence is that the gauge now exists, is booked,
+and reads bounded — plus the split mechanism being armed.
+The hardware run past frame 7,500 is the fix's real proof.
+
+Texture instrumentation's first data (Azahar, first 8
+world draws): uv0 sane (q=1000 milli on the five-layer
+cluster; 993 on the two ortho draws), texmtx3 = identity
+row (0,0,0,1000) on every draw, and NO src00/srcCC is
+lavender — the five-layer cluster's textures read grey
+(123,123,123), grey (156,156,156), near-black (13,8,18),
+(17,9,12); the ortho pair dark blue-greys (18,23,41),
+(11,13,28); the untextured pass's texture warm
+(167,155,130). src00 == srcCC on all 8 (these layers are
+near-flat at the sampled points). Per the spec's decision
+table this WEAKENS mechanism 1-as-content-bug (uploaded
+content is not lavender) and shows no projective signal
+at vertex 0 — but it is one Azahar run, vertex 0 only:
+NOT a verdict. The hardware photo + build18.log remain
+the settling evidence, exactly as the spec prescribed.
+
+- PUSH: staged (repo-push/sam-build18.paths, 12 paths —
+  includes the three input-evidence docs) into
+  repo-push/sam/; push attempted, see work-log for the
+  outcome line.
+- **For hardware to verdict:** Build 18 CIA on Nate's
+  unit — install -> New Game -> Tourist -> Hatshepsut ->
+  ONE PHOTO at game-on (the lavender money shot), then
+  play PAST frame ~7,500 (several minutes, turn/move,
+  new views) and give the Controls0.ctl preset its first
+  hands verdict. build18.log + photo back either way.
+  Standing warnings: don't open Video options; don't
+  quicksave.
