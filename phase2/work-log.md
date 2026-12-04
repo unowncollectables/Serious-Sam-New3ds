@@ -513,3 +513,20 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   regeneration is pending Nate's approval. The Build 14
   source changes are fully described by patch 20.
 - Awaiting Nate's hardware verdict on Build 14.
+- Nate UX feedback (Dec 4): startup loading bar / progress
+  indication during long loads instead of black screens. For
+  Sam this binds only the harness boot path (launch -> menu);
+  level loads already show the engine's parchment. Scoped in
+  phase2/build15/boot-progress-scope.md: the black stretch is
+  launch -> M12-gfxinit (heavy part: .gro archive mount at
+  M7-M8, before any framebuffer path exists); proposed design
+  is an early single-context display bring-up after C0 with a
+  marker-driven bar (12 boot markers + archive count,
+  milestones only, no fake fill) and adoption -- not
+  recreation -- of the context at M12. Flagged risk: Builds
+  3-7's GX-desync / window-reopen fight was this same
+  machinery; handover prototype first. NOT implemented in
+  Build 14 (already shipped when the request landed; sprayer
+  hunt keeps priority per Nate). Also gated, like all Sam
+  code work, on Nate's approval to work in the engine tree
+  (execution-risk hold, see the Build 14 entry above).
