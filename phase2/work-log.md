@@ -184,3 +184,45 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
     WITHOUT touching controls? text legible or blocks? DOWN
     navigation with the flicker gone?
 - Awaiting Nate's hardware verdict on Build 6.
+- **BUILD 7 EXECUTED** (Dec 3, 2026) — Build 6 verdict analysis +
+  menu-visibility fix (phase2/crash-analysis-build6.md, patch spec
+  phase2/patches/13-build7.md):
+  - Build 6's menu was alive (beeps, input, real canvas handles) but
+    invisible for TWO root-caused reasons. (1) Textures: every menu
+    texture loads before the deferred CTR driver init, and
+    CTextureData::Read_t skips the FRMS chunk while
+    gl_ctRealTextureUnits==0 — so all non-static textures kept
+    td_pulFrames==NULL forever and every upload dropped as "bad
+    source (data=0x0)" (ZERO successful uploads in 3,410 log lines).
+    Compounding it, ctr_DeleteTexture never reset the caller's handle
+    to NONE (ogl_DeleteTexture does; SetAsCurrent's probe logic tests
+    for it), so the deleted probe objects of TEX_CONSTANT textures —
+    i.e. all menu/LCD/font textures — were bound anyway: "bind
+    unresolved" on every even texture name. (2) Pairing: exactly 2
+    stale-ends per endframe (600 stale lines between heartbeats
+    300/600, nothing else) — DoMenu unlocks/relocks the shared raster
+    twice per frame (Menu.cpp:2556-58, 2792-93), each 0->1 lock
+    reaching CTR_BeginFrame via SetCurrentViewport, and the Build 5
+    stale-end presented each partial frame: 3 presents per engine
+    frame (green fill / menu / mode-info text) = Nate's fast green
+    flicker.
+  - Fix (patch 13): Read_t FRMS branch always loads frames on
+    PLATFORM_3DS (upload-at-load stays context-gated);
+    ctr_DeleteTexture mirrors ogl_DeleteTexture (handle -> NONE);
+    CTR_BeginFrame is idempotent within an engine frame (re-begin
+    re-asserts FrameDrawOn and returns; absorbed rebegins counted,
+    reported in the 300-frame heartbeat). GX budget force-cycle +
+    svcBreak death capture kept as safety nets. Markers rebranded
+    B7, caps raised (endframe 60->120, texgen/bind 10->40,
+    upload-dropped 5->20). Identity: banner "SAM3DS BUILD 7
+    (texture load fix + idempotent frame begin)", engine log
+    build7.log, Console.cpp first line Build 7. Verified in the
+    compiled ELF (all B7 strings present; the "stale-frame" string
+    no longer exists in the binary). ELF 12,387,388 B, preserved as
+    phase2/runs/ssam-tfe-BUILD7.elf.
+  - Packaged: builds/sam3ds-BUILD7-178.cia (CTR-P-SAM8, UniqueId
+    0x53A08, title 0x00040000053A0800 verified in-file, SAM7 absent)
+    + .3dsx. Test card: builds/test-card-build7.md — key questions:
+    menu visible at boot untouched? flicker gone? text legible?
+    DOWN selection visibly moving?
+- Awaiting Nate's hardware verdict on Build 7.

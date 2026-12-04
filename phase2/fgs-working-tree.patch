@@ -158,7 +158,7 @@ index b275985..8158866 100755
      if(NOT VITA)
          set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
 diff --git a/Sources/Engine/Base/Console.cpp b/Sources/Engine/Base/Console.cpp
-index ee6e516..6e18752 100644
+index ee6e516..2d54504 100644
 --- a/Sources/Engine/Base/Console.cpp
 +++ b/Sources/Engine/Base/Console.cpp
 @@ -93,8 +93,13 @@ void CConsole::Initialize(const CTFileName &fnmLog, INDEX ctCharsPerLine, INDEX
@@ -167,7 +167,7 @@ index ee6e516..6e18752 100644
  
 +#ifdef PLATFORM_3DS
 +  // print the build banner as line 1 of the log (house style)
-+  CPrintF("Serious Sam 3DS Build 6\n");
++  CPrintF("Serious Sam 3DS Build 7\n");
 +#else
    // print one dummy line on start
    CPrintF("\n");
@@ -193,7 +193,7 @@ index b8bda82..cd67ac6 100644
  
 diff --git a/Sources/Engine/Base/SDL/BootMark3DS.h b/Sources/Engine/Base/SDL/BootMark3DS.h
 new file mode 100644
-index 0000000..582f300
+index 0000000..58cbf47
 --- /dev/null
 +++ b/Sources/Engine/Base/SDL/BootMark3DS.h
 @@ -0,0 +1,31 @@
@@ -214,7 +214,7 @@ index 0000000..582f300
 +}
 +#define SAM3DS_BOOTMARK(seg) Sam3dsBootMark(seg)
 +/* Build 4 death capture (patch 09): append one line to the engine log
-+ * (sdmc:/sam3ds/build6.log) with the boot markers' dependency-free
++ * (sdmc:/sam3ds/build7.log) with the boot markers' dependency-free
 + * open-append-flush-close discipline, so an abort/assert/terminate
 + * leaves its reason in the log instead of dying mute on the discarded
 + * stderr. Implemented in SeriousSam/BootMark3DS.cpp. */
@@ -609,7 +609,7 @@ index db79af1..179b8fe 100755
  #ifdef SE1_D3D
    else if( eAPI==GAT_D3D)
 diff --git a/Sources/Engine/Graphics/GfxLibrary.cpp b/Sources/Engine/Graphics/GfxLibrary.cpp
-index 56c5baa..d40a85e 100755
+index 56c5baa..c5c48f3 100755
 --- a/Sources/Engine/Graphics/GfxLibrary.cpp
 +++ b/Sources/Engine/Graphics/GfxLibrary.cpp
 @@ -16,6 +16,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -722,7 +722,7 @@ index 56c5baa..d40a85e 100755
 +    static BOOL sam3ds_bSwapSkipLogged = FALSE;
 +    if( !sam3ds_bSwapSkipLogged) {
 +      sam3ds_bSwapSkipLogged = TRUE;
-+      CPrintF( TRANS("SAM3DS B6 swap skipped: pvp not the active viewport (no endframe)\n"));
++      CPrintF( TRANS("SAM3DS B7 swap skipped: pvp not the active viewport (no endframe)\n"));
 +    }
 +#endif
      return;
@@ -800,10 +800,10 @@ index 68dd196..02f9336 100755
  
 diff --git a/Sources/Engine/Graphics/Gfx_CTR.cpp b/Sources/Engine/Graphics/Gfx_CTR.cpp
 new file mode 100644
-index 0000000..e555038
+index 0000000..446f0e6
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_CTR.cpp
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,399 @@
 +/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
 +/*
 + * Gfx_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
@@ -859,7 +859,24 @@ index 0000000..e555038
 +   GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
 +
 +/* ---- frame management ------------------------------------------------ */
-+/* Build 6 note (patch 12, crash-analysis-build5.md): the pairing
++/* Build 7 note (patch 13, crash-analysis-build6.md): the Build 6 log
++ * showed exactly 2 stale-ends per endframe, and the marker
++ * choreography pinned them inside DoMenu: DoMenu unlocks the main
++ * drawport and locks its own (same raster), then unlocks and relocks
++ * the main one -- two extra raster 0->1 locks per engine frame, each
++ * reaching CTR_BeginFrame via SetCurrentViewport. The engine's lock
++ * model is refcounted and free (GL has no frame concept); treating
++ * every lock as "begin a new frame" split each engine frame into
++ * THREE citro3d frames (green fill / menu / mode-info text), each
++ * presented separately -- Nate's fast green flicker. CTR_BeginFrame
++ * is now IDEMPOTENT within an engine frame: a re-begin while a frame
++ * is open only re-asserts the draw target and returns. The frame is
++ * ended by SwapBuffers -> CTR_EndFrame, exactly like GL. The Build 5
++ * GX budget below remains the queue safety net (an abandoned frame
++ * can no longer fill the queue: submissions are capped per open
++ * frame and force-cycled), and svcBreak death capture is unchanged.
++ *
++ * Build 6 note (patch 12, crash-analysis-build5.md): the pairing
 + * failure behind Builds 3-5 was upstream of this file -- the main
 + * window was never reopened for GAT_CTR, so the canvas viewport's
 + * vp_hWnd was NULL and CViewPort::SwapBuffers() returned before
@@ -903,10 +920,10 @@ index 0000000..e555038
 +    // queue never clears, and submissions accumulate until the guard
 +    // fires. Recover explicitly: force-end citro3d's frame and retry
 +    // once; only claim a frame when citro3d agrees there is one.
-+    CPrintF( TRANS("SAM3DS B6 beginframe-false: recovering via FrameEnd+retry\n"));
++    CPrintF( TRANS("SAM3DS B7 beginframe-false: recovering via FrameEnd+retry\n"));
 +    C3D_FrameEnd( 0);
 +    if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
-+      CPrintF( TRANS("SAM3DS B6 beginframe-false: retry failed, frame not opened\n"));
++      CPrintF( TRANS("SAM3DS B7 beginframe-false: retry failed, frame not opened\n"));
 +      return FALSE;
 +    }
 +  }
@@ -925,20 +942,26 @@ index 0000000..e555038
 +  return TRUE;
 +}
 +
++static INDEX CTR_ctRebegins = 0;   // patch 13: re-begins absorbed by an open frame
++
 +void CTR_BeginFrame(void)
 +{
 +  if( !CTR_bC3DInit) return;
 +  if( CTR_bInFrame) {
-+    // Build 5 self-heal: the previous frame never ended through
-+    // SwapBuffers -> CTR_EndFrame (Build 4's queue filled exactly
-+    // this way). End it here so the queue-clearing C3D_FrameBegin
-+    // below provably runs, and say so in the log -- the presence of
-+    // this line in build6.log is the pairing-break diagnostic.
-+    CPrintF( TRANS("SAM3DS B6 stale-frame ended at begin (gxsub was %d)\n"),
-+             (int)CTR_ctGxSinceBegin);
-+    C3D_FrameEnd( 0);
-+    CTR_bInFrame = FALSE;
-+    CTR_bFirstFrame = FALSE;
++    // Patch 13 (crash-analysis-build6.md): a re-begin while a frame is
++    // open is NOT an abandoned frame -- it is the engine's refcounted
++    // raster locking (DoMenu unlocks/relocks the same raster twice per
++    // frame, each 0->1 lock lands here via SetCurrentViewport). GL has
++    // no frame to break; the correct CTR semantics are to keep drawing
++    // into the open frame. Re-assert the draw target (cheap, and keeps
++    // us correct if a future caller changes targets) and return. The
++    // Build 5 stale-end that used to live here presented the partial
++    // frame immediately, splitting every engine frame into three
++    // presents -- the Build 6 green flicker. Genuinely abandoned
++    // frames are still bounded by the GX budget force-cycle below.
++    CTR_ctRebegins++;
++    C3D_FrameDrawOn( CTR_pTarget);
++    return;
 +  }
 +  CTR_OpenFrame( TRUE);
 +}
@@ -952,7 +975,7 @@ index 0000000..e555038
 +{
 +  if( !CTR_bInFrame) return;
 +  if( CTR_ctGxSinceBegin < CTR_GX_BUDGET) return;
-+  CPrintF( TRANS("SAM3DS B6 gx-budget reset at %s (gxsub was %d)\n"),
++  CPrintF( TRANS("SAM3DS B7 gx-budget reset at %s (gxsub was %d)\n"),
 +           strSite, (int)CTR_ctGxSinceBegin);
 +  C3D_FrameEnd( 0);
 +  CTR_bInFrame = FALSE;
@@ -968,14 +991,17 @@ index 0000000..e555038
 +  CTR_bInFrame = FALSE;
 +  CTR_bFirstFrame = FALSE;   // patch 10/F2: first-frame syncs are done
 +  CTR_ctFramesEnded++;
-+  // Build 5 observability: pairing marker for the first 60 frames,
-+  // then a heartbeat every 300 frames (submissions since last begin
-+  // should read ~0 at this point in a healthy run -- begins reset it).
-+  if( CTR_ctFramesEnded<=60) {
-+    CPrintF( TRANS("SAM3DS B6 endframe %d\n"), (int)CTR_ctFramesEnded);
++  // Build 5 observability, patch 13 caps raised: pairing marker for
++  // the first 120 frames, then a heartbeat every 300 frames carrying
++  // the absorbed-rebegin count (patch 13: expect ~2 rebegins per
++  // endframe in the menu -- DoMenu's two relocks -- and ZERO
++  // stale-frame lines, which no longer exist as a code path).
++  if( CTR_ctFramesEnded<=120) {
++    CPrintF( TRANS("SAM3DS B7 endframe %d\n"), (int)CTR_ctFramesEnded);
 +  } else if( (CTR_ctFramesEnded % 300)==0) {
-+    CPrintF( TRANS("SAM3DS HB frame=%d gxsub=%d\n"),
-+             (int)CTR_ctFramesEnded, (int)CTR_ctGxSinceBegin);
++    CPrintF( TRANS("SAM3DS HB frame=%d gxsub=%d rebegins=%d\n"),
++             (int)CTR_ctFramesEnded, (int)CTR_ctGxSinceBegin,
++             (int)CTR_ctRebegins);
 +  }
 +}
 +
@@ -1447,10 +1473,10 @@ index b9b3790..5fdd8e7 100755
    {
 diff --git a/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
 new file mode 100644
-index 0000000..76e813e
+index 0000000..0a5e637
 --- /dev/null
 +++ b/Sources/Engine/Graphics/Gfx_wrapper_CTR.cpp
-@@ -0,0 +1,1045 @@
+@@ -0,0 +1,1063 @@
 +/*
 + * Gfx_wrapper_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
 + *
@@ -2187,26 +2213,39 @@ index 0000000..76e813e
 +  // SAM3DS (patch 12): Build 5's log contained ZERO texture uploads
 +  // (crash-analysis-build5.md, Finding 3). These capped markers name
 +  // each link of the generate -> bind -> upload chain so the next log
-+  // shows exactly where it breaks, if it still breaks.
-+  static INDEX ctB6GenLogged = 0;
-+  if( ctB6GenLogged<10) {
-+    ctB6GenLogged++;
-+    CPrintF( TRANS("SAM3DS B6 texgen name=%u\n"), (unsigned)ulTexObject);
++  // shows exactly where it breaks, if it still breaks. Patch 13:
++  // rebranded B7, cap raised 10 -> 40 (Build 6's cap hid names >10).
++  static INDEX ctB7GenLogged = 0;
++  if( ctB7GenLogged<40) {
++    ctB7GenLogged++;
++    CPrintF( TRANS("SAM3DS B7 texgen name=%u\n"), (unsigned)ulTexObject);
 +  }
 +}
 +
 +static void ctr_DeleteTexture( ULONG &ulTexObject)
 +{
 +  CTRTexObj *ptx = CTR_FindTex( ulTexObject);
-+  if( ptx==NULL) return;
-+  if( ptx->bAllocated) {
-+    C3D_TexDelete( &ptx->tex);
-+    ptx->bAllocated = FALSE;
++  if( ptx!=NULL) {
++    if( ptx->bAllocated) {
++      C3D_TexDelete( &ptx->tex);
++      ptx->bAllocated = FALSE;
++    }
++    for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) {
++      if( CTR_apBoundTex[iUnit]==ptx) CTR_apBoundTex[iUnit] = NULL;
++    }
++    ptx->ulName = 0;
 +  }
-+  for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) {
-+    if( CTR_apBoundTex[iUnit]==ptx) CTR_apBoundTex[iUnit] = NULL;
-+  }
-+  ptx->ulName = 0;
++  // SAM3DS (patch 13, crash-analysis-build6.md): mirror ogl_DeleteTexture,
++  // which resets the caller's handle to NONE. The engine RELIES on that
++  // contract: CTextureData::SetAsCurrent generates a probe object for
++  // every texture >16x16, deletes it again for TEX_CONSTANT textures
++  // (all menu/LCD/font textures are Force()d TEX_CONSTANT), and then
++  // tests td_ulProbeObject==NONE to skip the probe bind/upload. The old
++  // CTR version left the stale name in the handle, so every probe bind
++  // resolved to a freed registry entry ("bind unresolved tex name=N")
++  // and every probe upload was dropped. Any nonzero handle passed in
++  // must come out NONE, exactly as in the OGL backend.
++  ulTexObject = NONE;
 +}
 +
 +// number of mip levels to allocate/upload: citro3d's own rule -- the
@@ -2228,9 +2267,9 @@ index 0000000..76e813e
 +  // suspects for Build 5's zero-upload run (Finding 3) -- capped logs.
 +  static INDEX ctB6UploadDropped = 0;
 +  if( pulTexture==NULL || pixWidth<=0 || pixHeight<=0) {
-+    if( ctB6UploadDropped<5) {
++    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B6 upload dropped: bad source (data=%p %dx%d)\n"),
++      CPrintF( TRANS("SAM3DS B7 upload dropped: bad source (data=%p %dx%d)\n"),
 +               (void*)pulTexture, (int)pixWidth, (int)pixHeight);
 +    }
 +    return;
@@ -2240,9 +2279,9 @@ index 0000000..76e813e
 +  if( ptx==NULL) {
 +    // upload with nothing bound: nowhere to put the pixels (the OGL
 +    // backend would upload into texture 0, i.e. nowhere, too)
-+    if( ctB6UploadDropped<5) {
++    if( ctB6UploadDropped<20) {
 +      ctB6UploadDropped++;
-+      CPrintF( TRANS("SAM3DS B6 upload dropped: nothing bound on unit %d\n"),
++      CPrintF( TRANS("SAM3DS B7 upload dropped: nothing bound on unit %d\n"),
 +               (int)GFX_iActiveTexUnit);
 +    }
 +    return;
@@ -2436,11 +2475,16 @@ index 0000000..76e813e
 +  CTR_apBoundTex[GFX_iActiveTexUnit] = CTR_FindTex( ulTexObject);
 +  // SAM3DS (patch 12): a bind of a name this registry never issued
 +  // (or of NONE) leaves the unit unbound and every later upload is
-+  // dropped -- log the first few so the break names itself.
-+  static INDEX ctB6BindBad = 0;
-+  if( CTR_apBoundTex[GFX_iActiveTexUnit]==NULL && ctB6BindBad<10) {
-+    ctB6BindBad++;
-+    CPrintF( TRANS("SAM3DS B6 bind unresolved tex name=%u (unit %d)\n"),
++  // dropped -- log the first few so the break names itself. Patch 13:
++  // the Build 6 instances of this line were the probe binds of
++  // TEX_CONSTANT textures whose handles ctr_DeleteTexture failed to
++  // reset (fixed in ctr_DeleteTexture above); the marker stays,
++  // rebranded B7 with the cap raised 10 -> 40, in case any other
++  // stale-handle path exists.
++  static INDEX ctB7BindBad = 0;
++  if( CTR_apBoundTex[GFX_iActiveTexUnit]==NULL && ctB7BindBad<40) {
++    ctB7BindBad++;
++    CPrintF( TRANS("SAM3DS B7 bind unresolved tex name=%u (unit %d)\n"),
 +             (unsigned)ulTexObject, (int)GFX_iActiveTexUnit);
 +  }
 +  MimicTexParams_CTR( tpLocal);
@@ -2497,7 +2541,7 @@ index 0000000..76e813e
 +
 +#endif // PLATFORM_3DS
 diff --git a/Sources/Engine/Graphics/Texture.cpp b/Sources/Engine/Graphics/Texture.cpp
-index 514f252..0c5618f 100644
+index 514f252..a57e293 100644
 --- a/Sources/Engine/Graphics/Texture.cpp
 +++ b/Sources/Engine/Graphics/Texture.cpp
 @@ -22,6 +22,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
@@ -2530,6 +2574,31 @@ index 514f252..0c5618f 100644
  #ifdef SE1_D3D
    if( eAPI==GAT_D3D) {
      extern D3DFORMAT FindClosestFormat_D3D(D3DFORMAT d3df);
+@@ -732,7 +748,23 @@ void CTextureData::Read_t( CTStream *inFile)
+     else if( idChunk == CChunkID("FRMS")) 
+     { 
+       // if no driver is present and texture is not static
+-      if( !(bHasContext || td_ulFlags&TEX_STATIC))
++      BOOL bLoadFrames = (bHasContext || (td_ulFlags&TEX_STATIC));
++#ifdef PLATFORM_3DS
++      // SAM3DS (patch 13, crash-analysis-build6.md): on 3DS the driver
++      // context is created lazily at the first viewport lock
++      // (GLF_INITONNEXTWINDOW), but every menu texture is loaded before
++      // that -- LCDInit() and InitializeMenus() run before
++      // StartNewMode() in Init(). With the stock test, each non-static
++      // texture had its FRMS chunk skipped at load, leaving
++      // td_pulFrames==NULL for the whole run: in Builds 3-6 every
++      // texture upload was dropped as "bad source (data=0x0)" and all
++      // draws went untextured (green-on-green menu). The context always
++      // exists by first draw on this platform, so always read frames.
++      // (The upload-at-load at the end of Read_t stays gated on the
++      // real bHasContext -- only the skip is disapplied.)
++      bLoadFrames = TRUE;
++#endif // PLATFORM_3DS
++      if( !bLoadFrames)
+       { // determine frames' size
+         SLONG slSkipSize = td_slFrameSize;
+         if( iVersion==4) {
 diff --git a/Sources/Engine/Graphics/sam_vshader.v.pica b/Sources/Engine/Graphics/sam_vshader.v.pica
 new file mode 100644
 index 0000000..b6e681a
@@ -2812,7 +2881,7 @@ index ee781d3..3c76f26 100755
          "vpadd.f32 d6, d6, d6\n"  // tCenterDistance
 diff --git a/Sources/SeriousSam/BootMark3DS.cpp b/Sources/SeriousSam/BootMark3DS.cpp
 new file mode 100644
-index 0000000..caa7606
+index 0000000..3e7e65f
 --- /dev/null
 +++ b/Sources/SeriousSam/BootMark3DS.cpp
 @@ -0,0 +1,112 @@
@@ -2830,7 +2899,7 @@ index 0000000..caa7606
 +  // file is appended across runs, so the banner also separates runs).
 +  FILE *f = fopen("sdmc:/sam3ds/boot.log", "a");
 +  if (f != NULL) {
-+    fprintf(f, "SAM3DS BUILD 6 (window reopen + per-frame menu gate)\n");
++    fprintf(f, "SAM3DS BUILD 7 (texture load fix + idempotent frame begin)\n");
 +    fflush(f);
 +    fclose(f);
 +  }
@@ -2853,7 +2922,7 @@ index 0000000..caa7606
 +
 +void Sam3dsDeathLog(const char *strLine)
 +{
-+  FILE *f = fopen("sdmc:/sam3ds/build6.log", "a");
++  FILE *f = fopen("sdmc:/sam3ds/build7.log", "a");
 +  if (f == NULL) return;
 +  fputs(strLine, f);
 +  fflush(f);
@@ -2885,7 +2954,7 @@ index 0000000..caa7606
 +}
 +
 +/* Strong override of newlib's __assert_func (a weak symbol there):
-+ * name the assertion in build6.log, then take the stock abort path.
++ * name the assertion in build7.log, then take the stock abort path.
 + * Verified to win at link time via nm on the Build 4 ELF (see
 + * phase2/work-log.md); the fallback would be -Wl,--wrap=__assert_func. */
 +extern "C" void __assert_func(const char *file, int line,
@@ -2978,7 +3047,7 @@ index 78b7ce6..4c3f2fb 100644
    SE_UpdateWindowHandle( _hwndMain);
    _pixLastSizeI = pixSizeI;
 diff --git a/Sources/SeriousSam/SeriousSam.cpp b/Sources/SeriousSam/SeriousSam.cpp
-index 35cf583..145e27b 100755
+index 35cf583..81647d9 100755
 --- a/Sources/SeriousSam/SeriousSam.cpp
 +++ b/Sources/SeriousSam/SeriousSam.cpp
 @@ -28,10 +28,21 @@ extern "C" unsigned int _pthread_stack_default_user = 256 * 1024;
@@ -3108,8 +3177,8 @@ index 35cf583..145e27b 100755
 +  // raw relative opens that bypass the stream layer (splash.bmp, ...).
 +  chdir("sdmc:/sam3ds/data");
 +  // Console log name: SE_InitEngine opens _fnmUserDir+_strLogFile+".log",
-+  // i.e. sdmc:/sam3ds/build6.log with the 3DS user dir.
-+  _strLogFile = "build6";
++  // i.e. sdmc:/sam3ds/build7.log with the 3DS user dir.
++  _strLogFile = "build7";
 +#endif
 +
  #ifdef PLATFORM_UNIX
@@ -3291,7 +3360,7 @@ index 35cf583..145e27b 100755
 +    if( !bMenuActive && _gmRunningGameMode==GM_NONE
 +        && (_pGame->gm_csConsoleState==CS_OFF || _pGame->gm_csConsoleState==CS_TURNINGOFF)) {
 +      StartMenus();
-+      CPrintF( TRANS("SAM3DS B6 menus started (per-frame gate)\n"));
++      CPrintF( TRANS("SAM3DS B7 menus started (per-frame gate)\n"));
 +    }
 +#endif
      // notify game whether menu is active
@@ -3310,7 +3379,7 @@ index 35cf583..145e27b 100755
  int main(int argc, char **argv)
  {
 +  SAM3DS_BOOTMARK("M1-main");
-+  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build6.log
++  SAM3DS_INSTALL_DEATH_CAPTURE();   // patch 09: name aborts in build7.log
    #ifdef BETAEXPIRE
      // !!! FIXME: This is Unix-centric (at least, non-win32) if put in main().
      check_beta();
@@ -3379,7 +3448,7 @@ index 35cf583..145e27b 100755
 +    // SAM3DS (patch 12): a NULL vp_hWnd makes CViewPort::SwapBuffers()
 +    // a no-op and silently kills frame pairing (Builds 3-5). Print the
 +    // handles so the state is on record in every future log.
-+    CPrintF( TRANS("SAM3DS B6 canvas: hwndMain=%p vp_hWnd=%p\n"),
++    CPrintF( TRANS("SAM3DS B7 canvas: hwndMain=%p vp_hWnd=%p\n"),
 +             (void*)_hwndMain,
 +             (pvpViewPort!=NULL) ? (void*)pvpViewPort->vp_hWnd : NULL);
 +#endif
