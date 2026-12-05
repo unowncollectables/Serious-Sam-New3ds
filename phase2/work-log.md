@@ -827,3 +827,313 @@ Key cross-project ground truth used (all Nate's own projects, hardware-run):
   record. Awaiting Nate's hardware verdict (bottom-bar
   photo + orientation, game-on photo, play past the old
   lock point, HOME + voluntary exit tests).
+
+BUILD 20 (combined) HARDWARE VERDICT (filed
+phase2/hardware-verdict-build20.md; sources
+build20.log 2,007 lines + boot-44bf47ba.log +
+Nate's report, Dec 4, 2026). SELECTOR EYES PASS
+(Nate: "the menu worked for the sam loader");
+boot log: detect tfe=1 tse=1 last=none ->
+choice=tfe ui=1 root=sdmc:/sam3ds/ -- he picked
+TFE (default highlight), so TSE HAS NO HARDWARE
+CONTACT YET (Azahar-gate-only) and the LAZY SCAN
+WAS NEVER EXERCISED (zero SCAN/slow-file lines:
+the New Game path hits no level-list reader, and
+the TSE root holding the Warped trio never
+launched); both fold into the next Sam card, TSE
+first, no retest ask. TFE session clean:
+1,585/1,585 entities, game-on, FREEGUARD clean
+(insane/regsize/neighbour/skipped all 0,
+regmiss=117 benign), LAYOUT exact (EventEType=4,
+m_strMessage@320 -- enum fix, 4th straight
+build), quicksave written, heartbeats to frame
+7,200. LOADTIMER vs B19: archives 16,981 (B19
+1,671 -- bracket difference: B20's clock spans
+the selector dwell + one extra archive, not a
+mount regression), gfx-init 37,092 (B19 38,501),
+menu t=54,356 (B19 40,446), preload-textures
+103,463 (B19 73,433 -- +30 s, recorded not
+convicted; TEXCHK/IOTIMER ride the stage;
+UPLOADTIMER only 3,618 ms of it), preload-
+brushes 27,293, state-preload 65,034,
+entities-created 6,584, boot->game-on t=475,312.
+STREAMTIMER hardware-proven: inflate_ms=337,789
+= 71% of boot-to-world wall time (opens=1,442,
+slurp 107.7 MB) -- the core-parallel lane's
+Exhibit A. Heap telemetry proven: hw=23,996,888
+at load-end and game-on. cmdbuf peak
+11,708/262,144 (= B19), splits=0; ring 1 rewind,
+bounded sync fired once, synclastms=11,
+timeouts=0. MIPCLAMP zero again (486 uploads);
+TEXCHK at-upload==at-capture on the sampled
+set; Nate gave NO texture eyes this run -- the
+B18 flat-colour question stays EYES-OPEN.
+CONTROLS, the headline: Nate stuck in NETRICSA
+again, and B20's INPUT logging settles what
+B19 could not. Full session census = 18 INPUT
+lines (A x5, D-Up x3, D-Down x1 + releases);
+NO X, NO B, NO START EVER DELIVERED. Entry
+CONVICTED AS SCRIPTED, correcting the B19
+verdict: X (the only invoke-capable binding;
+SELECT=Use cannot invoke, bComputer unbound)
+was never pressed, yet STATE computer-on fired
+at log line 1987, shortly after the camera
+skip, inside heartbeat window 1500-1800 -- the
+Hatshepsut intro's own machinery (start-marker
+m_bStartInComputer / PAA_STARTCOMPUTER, both
+setting cmp_bInitialStart; timing favours the
+PAA marker: release-player -> start-computer is
+the retail intro ending). B19's "entered by X"
+attribution is WITHDRAWN. Fix 3 (camera skip)
+PROVEN on hardware: A down mode=1 -> SKIP x3
+(trigger was bMoveUp/Jump, hence buttons=0x0
+in the printout; OnBreak branch doesn't null
+m_penCamera so it re-fires per tick until the
+stop lands -- cosmetic wart, working fix).
+EXIT: fix 4 NEVER EXERCISED -- netricsa-exit
+lines 0, INPUT lines during the ~5,400-frame
+computer-on window 0 of any button; the pump
+was alive at the end (WM_QUIT -> EXIT
+kind=parked capture, second straight build, no
+SKIPPED lines after it -- APT kill window,
+class-44 status unchanged from B19). Proven:
+no press reached the message layer while CS_ON.
+Not provable from this log: whether his
+presses never became SDL events or were
+touch/stick only (both handled silently in the
+computer branch; no computer-off line, so no
+tap hit the exit box either). Named-not-
+convicted suspect: SE_SDL_InputEventPoll's
+TryToLock returns "no event" while the input
+lock is held -- the logger lives at the layer
+the presses never reached. ROUND-3 FIX SHAPE
+(in the verdict): (1) polled B/START exit in
+the computer's own tick/render path calling
+ExitRequested directly, logged as
+netricsa-exit-polled -- off the message layer
+entirely; (2) polled edge + touch/axis logging
+while CS_ON; (3) pad-skipping the intro watch
+also drains the pending scripted invoke, so
+skip means the whole intro; (4) next card
+tests the exit from the scripted open
+specifically. Nate's other B20 asks recorded
+in the verdict for the B21 crew: loading
+indicator on the selector->game leg (pick->
+menu measured 54.4 s, uncovered; menu->world
+421 s has the bar), a more informative bottom
+bar + log presentation moved to the bottom
+screen, and a bottom-screen touch
+keyboard/mouse testing aid for stuck states.
+- Build 21 (patch 28): core-parallel loading. The two dictionary
+  preloads (world textures, state) fan their per-object Load_t
+  across cores 1+2 + main; uploads stay on the main thread in
+  dictionary order via deferred texture upload. RSF AffinityMask
+  1 -> 7 with a granted-vs-declared PARLOAD probe (no silent
+  fallbacks). Locks: stock (recursive, never across Load_t),
+  stream list + zip slots (LightLock; inflate itself unlocked),
+  memory registry (try-lock only, contention counted as
+  B21SUB lockskip). Presentation: selector transition indicator
+  (0/3 -> 1/3 PREPARING GAME -> 2/3 LOADING MENU), richer bottom
+  bar (kind-labelled counts + percentage), quiet screens
+  (ConsolePrintLastLines compiled out on 3DS; B19 log: 1,901
+  lines/95,473 chars boot->game-on fed it). NETRICSA round 3:
+  polled B/START exit off raw HID in ComputerRender
+  (netricsa-exit-polled) + NETRICSA-POLL edge/touch logging +
+  intro skip drains the scripted PAA_STARTCOMPUTER invoke
+  (sam3ds_tmDisarmComputer). Log-identity strings caught and
+  fixed (engine log stem, engine banner, boot banner all say
+  21). Azahar gate + numbers: phase2/build21/rules-compliance.md
+  and phase2/patches/28-build21.md.
+
+- Build 22 (Dec 4/5, 2026): fix-forward from the B21 hardware verdict
+  (classes 73/74). Conviction: the dump-32 crash was the consumer's
+  aDeferred CDynamicStackArray -- stock Clear() iterates ALLOCATED
+  CAPACITY (256 slots) calling CTextureData::Clear()->Unbind() on every
+  slot; only 1 slot was ever written, slot garbage 0x2da38 faulted at
+  FAR 0x2da6c. Replaced with SParPtrList (borrowed pointers, Reset frees
+  only the array) + ParPtrSane heap-range bracket per element before
+  any use (logs SANITY REJECTED, truncates, never aborts). Phase-1 vs
+  Obtain_t audit: bookkeeping matches line by line; one secondary
+  divergence fixed -- duplicate dictionary entries are now state-5
+  aliases resolved from the primary's outcome (was: dangling
+  fnm_pserPreloaded into Release on primary failure). Fallback: serial
+  body extracted VERBATIM from B20 (diff-verified, two parameter
+  renames only) into Sam3DSDictionaryPreloadSerial; driver returns
+  FALSE before touching stock state when no core is proven / all
+  creates fail, so workers=0 runs B20's code path by construction.
+  Affinity: Jak-B26 raw svcCreateThread probes per core with logged
+  Results (mask read logged as record-only, never interpreted again);
+  workers only on proven cores, gated on _bParGo until phase 1 done.
+  Dump 33: AUDIOLIFE open/close bracket on the PARLOAD clock, no audio
+  behaviour change. TouchKB integrated (five SAM3DS TOUCHKB
+  touch-points) + _vpixMouse/_vpixExternMouse sync to SDL absolute on
+  NETRICSA entry. Frozen identity v1.22.0 verified by TMD parse-back.
+  Azahar gate: TFE/TSE picks + TSE auto-detect pass; two full PARLOAD
+  windows complete in emulation (loaded=77 and 186, failed=0, zero
+  SANITY rejections; probes GRANTED both cores in Azahar). Full detail:
+  phase2/patches/29-build22.md. Card: builds/test-card-build22.md.
+  Gate addendum (load mode): Hatshepsut load in Azahar passed menu +
+  window 1 (77/77), brushes, and died at consume i=127 of the level
+  window (items=270) on ALLOCFAIL -- heapspan 14,450,688 = the .3dsx
+  heap Azahar models, not the CIA's 178 MB grant. Parallel peak is
+  genuinely higher than serial (multiple 349,524 B decode buffers in
+  flight); B20 serial completed in the same model. PARLOAD end-to-end
+  completion evidence stands from the TFE-pick gate (77/77, 186/186,
+  failed=0). FREEGUARD counts never print in Azahar runs -- not claimed
+  from the gate; hardware log decides. Detail in 29-build22.md.
+
+## Build 23 (patch 30) — class 76 flavour-scoped resolution, class 75
+## exit-press swallow, quiet menus, decidable skip-drain, readahead
+
+  Fix-forward from hardware-verdict-build22.md. (1) Class 76: every
+  name-based library resolution now flavour-FIRST at the single
+  choke point (FakeDynamicLoader::DoOpen) + once-per-package LIBRES
+  log. (2) Class 75: the polled NETRICSA exit arms a CGame swallow
+  marker; JoyMenuEvent consumes the press's late SDL copy; DoGame
+  logs the frontend branch predicate on computer-state changes.
+  (3) Menu.cpp's ConsolePrintLastLines compiled out (the HB line);
+  call-site re-audit in the patch doc. (4) The camera-skip disarm
+  machinery ported to Entities/Player.es (it existed only in
+  EntitiesMP's — why B22's TFE skips still opened NETRICSA) + B23
+  INVOKE/DISARM lines at every site in both players. (5) Readahead
+  pipeline: Unzip.cpp published-buffer cache + ParallelPreload
+  producer (unclaimed-only fills, priming, settled pass-over,
+  bracket <=24 buffers / <=clamp(free/3, 2 MB, 32 MB)); LOADSTATE
+  sub-stage timers (pass2-read + precache are the 201 s stage's
+  giants; measure only). Frozen identity v1.23.0 verified by TMD
+  parse-back. Azahar gate: TSE menu LIBRES proof (Entities->
+  EntitiesMP, Game->GameMP); TSE "In the last episode" reached GAME
+  ON in emulation (B22 hardware died on its entity-class throw;
+  zero "not found in entity class package" in the log); TFE
+  Hatshepsut game-on with RA windows fills=43/hits=31 and
+  fills=103/hits=77 (9.7 MB served from cache under the emulator's
+  2 MB bracket floor). Full detail: phase2/patches/30-build23.md.
+  Card: builds/test-card-build23.md.
+
+## Build 24 (patch 31) — class 77 convicted + fixed, class 78
+## instrumented, readahead bracket, class-42 discriminator
+
+Scoped by hardware-verdict-build23.md §10. (1) Class 77 (TSE
+NewGame destroy crash, dump 35) CONVICTED at host: CEntity::Destroy
+tail-jumps through vtable D0 (vptr+0x44); census found all 366
+SAMMP_ D0/D1/D2 symbols weak-undefined in the B23 ELF — the prefix
+script never renamed the destructor COMDAT group signatures
+(keyed by the D5/D1 symbol, not a defined global, so never in the
+nm harvest), and final-link COMDAT dedup discarded the MP copies.
+Fix in sam3ds-prefix-combined.sh (rename any D<digit>Ev signature
+whose class has a renamed destructor form; post-objcopy re-scan)
++ sam3ds-check-dtors.py POST_BUILD gate. Shipped ELF: check OK,
+vtable census 0 zero D0 slots. World.cpp: FILTER destroy logging
+by class + null-dispatch guard (log-and-skip). Gate changed to
+drive TSE New Game to FIRST TICK (tsenew mode). (2) Class 78
+(TFE transition flood): instruments only — GX queue depth in the
+heartbeat (queue read off __C3D_Context+0, measured on the B23
+ELF), frame-completion watchdog in CTR_GxBudgetCheck naming the
+frontend state via Sam3DSWatchdogDescribe + the CWorld PAA trail
+(last action / drains / invokes, written by both Player.es
+flavours), 5 s PAA step trace after a drain. INVOKE audit
+RESOLVED: all five setters per flavour ARE instrumented; B23's
+zero INVOKE lines were correct (the drain pre-empted the setter);
+the missing consumption witness added at Computer.cpp's pickup
+edge. (3) Readahead bracket from grant headroom (186,646,528 −
+Sam3DSHeapHighWater())/4 clamped [2 MB, 32 MB]; fills switched to
+malloc + Sam3DSRANoteOOM adaptive halving (AllocMemory fatals on
+OOM — the catch(...) never protected a fill). (4) Class 42:
+host .tex averages (all warm beiges; photo wedges cyan/white/
+yellow match none under any permutation — deepest-level-of-
+correct-texture disfavoured) + in-build DEEPCHK deepest-level
+readback and the sam_iTexMaxLevel0 A/B arm (JK clamp pattern).
+Frozen identity v1.24.0 verified by TMD parse-back (title
+0x00040000053A1300, raw 1408; CIA md5 8c91cbb95da19bf13ea2fc6ad4213497).
+Azahar gate: tsenew attempted ×3, all lost to cross-crew emulator
+window contention (X BadWindow); partial logs gave the bracket at
+the 32 MB ceiling in both flavours and DEEPCHK readback==staged
+10/10. Full detail: phase2/patches/31-build24.md.
+Card: builds/test-card-build24.md.
+
+## Build 25 (patch 32) — class 78 round 2: watchdog episodes +
+## frame-event ring, cross-port staging audit (mid-frame rewind
+## fence convicted + fixed), readahead depth 12 -> 48
+
+Scoped by hardware-verdict-build24.md §9 items 1–3. (1a) The B24
+watchdog's silence is explained in its own code: it watched
+CTR_ctFramesEnded, which the GX-budget force-cycle also
+increments — during a flood, budget resets masqueraded as frame
+completions. B25 watches an engine-only counter (CTR_EndFrame
+solely), logs stall episodes OPEN (state payload + 48-entry
+frame-event ring dump naming the last completion event and its
+age) and CLOSE, and carries wdlast=/wdopen= in the heartbeat.
+(1b) Cross-port audit vs JK's convicted staging-lifetime race:
+Sam's per-draw rewrite ACQUITTED (append discipline, patch 17
+combined reserve), frame-begin rewind ACQUITTED (C3D_FrameBegin
+= vblank sync + gxCmdQueueWait(-1) queue drain, renderqueue.c),
+mid-frame rewind CONVICTED — CTR_StageSyncBounded polled
+citro3d's vblank frame counters (VBlank-callback bumps only),
+a display tick that proves nothing about GPU completion, while
+pending cmdbuf commands and FrameSplit-submitted lists still
+referenced the ring bytes; the timeout arm rewound with no
+fence at all. Fix: submit pending (C3D_FrameSplit) + bounded
+500 ms gxCmdQueueWait drain; timeouts run B24's recovery but
+count/log as FORCED rewinds (RINGFENCE lines). Bottom-UI buffer
+audited, benign semantics, untouched. (2) PAR_RA_LOOKAHEAD
+12 -> 48, MAXBUFFERS 48, RA slots 64; arithmetic in the code
+comment (B24 mean entry ~0.36 MB -> ~17 MB projected peak vs
+the 32 MB bracket; bytes stay the hard bound). (3) TEXARM vista
+pair folds into the card in passing; no code change.
+Frozen identity v1.25.0 verified by TMD parse-back (title
+0x00040000053A1300, raw 1424; CIA md5
+32563624ddd18734c4615e4d0d1c3969). POST_BUILD dtors check OK.
+Azahar gates (display :97, seeded config): load — "LOAD state
+done / game on" reached (~315 s polling), preload-textures
+dt=13,973 ms emulator-relative, RA window peakbuffers=48 (cap
+reached) peakbytes=12,264,200 fills=76/hits=75, RINGFENCE
+fences live with 0 timeouts, no watchdog episode; tsenew —
+"S5 first-tick" seen (~195 s), class 77 holds in the B25
+binary, 0 fence timeouts. (GATE_EXIT=1 on the load run is the
+script tail's missing-TSE-log artifact, not a failure.) Full
+detail: phase2/patches/32-build25.md.
+Card: builds/test-card-build25.md.
+
+## Build 26 (Dec 5, 2026) — class 78 round 3: §9 instruments + sub-state trace
+
+Verdict build25 §9 executed in full. (1) PAA trail in the
+heartbeat (new HB2 companion line: paa/paaage/drains/invokes/
+chain + the trace snapshot, t=-stamped); every-marker dispatch
+logging through the opening phase in both Player.es flavours
+(first 160 dispatches named via PlayerAutoAction_enum, printed
+BEFORE the branch chain suspends; chain-end line on completion)
+— the intro's next marker after STARTCOMPUTER will be named by
+the next hardware log for the first time. (2) Watchdog OPEN
+hooked into the fence entry (CTR_WatchdogFenceEntry, first
+statement of CTR_StageSyncBounded; budget poll kept, shared
+episode state, OPEN names its poll). (3) OPEN truncation fixed:
+describe split (WDSTATE / WDTRAIL), OPEN as five short lines.
+(4) t= stamps on budget resets, cmdsplit, RINGFENCE enter/
+timeout, RING rewind, OPEN/CLOSE, HB2.
+Item 2 census (patches/33-build26.md §3): every render-half wait
+audited — frame-begin and the fence demonstrably fire during
+floods, the rest are count-bounded; the only unbounded iteration
+that also DRAWS is RenderScene's group-chain walk (a data
+hazard, viewpoint-dependent, fits all three doors) — NOT
+convicted from source, so no speculative fix; the 7-state
+push/pop trace (TICK/VIEW/SCENE/WALK/SHADOW/MIRROR/SWAP) ships
+to name it on the next flood. State-preload regression noted in
+the patch doc (depth-48 lookahead is global; window 2's
+fill/consume order disagreement is amplified by it) — not
+chased. B25 carried whole otherwise.
+Frozen identity v1.26.0 verified by TMD parse-back (title
+0x00040000053A1300, raw 1440; CIA 4,037,568 B, md5
+dcbb49cc394b45d8fc79121f7500d596). POST_BUILD dtors check OK.
+Build note: the census ecc SIGILLs on this VM's current vCPU
+(fails on the unmodified B25 Player.es too — host fault, not
+source); ecc rebuilt from Sources/Ecc with host g++ at
+phase2/build26/tools/ecc-build/ (regeneration of the unmodified
+.es diffs 6 lines from the shipped .cpp after normalisation).
+Azahar gates (display :97, seeded config): load — "LOAD state
+done / game on" (~345 s polling), readahead peakbuffers=48 /
+peakbytes=12,264,200 (byte-identical to B25's gate), HB2 +
+dispatch log live (intro chain named through the skip cycle);
+tsenew — "S5 first-tick" (~105 s), LIBRES flavour routing
+holds, FILTER ran with zero CLASS77 lines, 0 fence timeouts.
+Full detail: phase2/patches/33-build26.md.
+Card: builds/test-card-build26.md.

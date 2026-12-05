@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# azahar-gate.sh — Build 21 Azahar gate: boot the SHIPPED combined
+# binary three ways and collect evidence.
+#   --mode tfe : both data sets present, pick TFE at the selector (A)
+#   --mode tse : both data sets present, pick TSE (D-down, then A)
+#   --mode auto: TSE data only, no input -- auto-detect must boot TSE
+#   --mode load: both present, pick TFE, then New Game -> difficulty ->
+#                full Hatshepsut load through the parallel pipeline;
+#                polls the engine log for "game on", then probes the
+#                intro-watch skip / scripted NETRICSA drain and (if
+#                the computer opens) the polled B exit.
+# The selector is driven with xctl XTEST keys (Azahar profile:
+# A button = keysym "a", D-pad down = keysym "g").
+set -uo pipefail
+
+SAM_ROOT="$HOME/workspace/sam-3ds-port"
+B21="$SAM_ROOT/phase2/build21"
+AZAHAR_SH="$HOME/workspace/toolchain/azahar/azahar.sh"
+AZAHAR_BIN="$HOME/workspace/toolchain/azahar/2127.0.1/squashfs-root/usr/bin/azahar"
+GLSHIM="$HOME/workspace/toolchain/azahar/glshim"
+XCTL="$HOME/workspace/toolchain/azahar/xctl"
+ROM="$SAM_ROOT/builds/sam3ds-BUILD21-178.3dsx"
+MODE=""
+OUT=""
+DISPLAY_NUM=99
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mode) MODE="$2"; shift 2;;
+    --out)  OUT="$2"; shift 2;;
+    --display) DISPLAY_NUM="$2"; shift 2;;
+    *) echo "unknown arg: $1" >&2; exit 2;;
+  esac
+done
+[ -n "$MODE" ] && [ -n "$OUT" ] || { echo "need --mode and --out" >&2; exit 2; }
+[ -f "$ROM" ] || { echo "ROM missing: $ROM (package first)" >&2; exit 2; }
+
+USERDIR="$OUT/user"
+SDMC="$USERDIR/sdmc"
+EVID="$OUT/evidence-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$USERDIR/config" "$USERDIR/nand" "$USERDIR/log" "$SDMC/3ds" "$EVID"
+mkdir -p "$SDMC/sam3ds-tse/data/Scripts" "$SDMC/sam3ds-tse/data/Controls"
+
+if [ ! -f "$USERDIR/config/qt-config.ini" ]; then
+  cp "$HOME/user/config/qt-config.ini" "$USERDIR/config/qt-config.ini"
+fi
+sed -i "s|^sdmc_directory=.*|sdmc_directory=$SDMC/|; s|^nand_directory=.*|nand_directory=$USERDIR/nand/|" \
+  "$USERDIR/config/qt-config.ini"
+
+# --- TSE data root (always present) ---------------------------------------
+for f in "$HOME/workspace/user-data/sam-tse"/*.gro; do ln -sf "$f" "$SDMC/sam3ds-tse/data/"; done
+cp -f "$SAM_ROOT/phase2/advance/tse/sd-drop/Scripts/PersistentSymbols.ini" \
+      "$SDMC/sam3ds-tse/data/Scripts/PersistentSymbols.ini"
+cp -f "$SAM_ROOT/builds/sd-controls/Controls0.ctl" \
+      "$SDMC/sam3ds-tse/data/Controls/Controls0.ctl" 2>/dev/null || true
+
+# --- TFE data root (both-set modes) ----------------------------------------
+if [ "$MODE" != "auto" ]; then
+  mkdir -p "$SDMC/sam3ds/data/Scripts" "$SDMC/sam3ds/data/Controls" "$SDMC/sam3ds/data/Levels"
+  for f in "$HOME/workspace/user-data/sam-tfe"/*.gro; do ln -sf "$f" "$SDMC/sam3ds/data/"; done
+  for f in "$HOME/workspace/user-data/sam-tfe/Levels"/*.wld "$HOME/workspace/user-data/sam-tfe/Levels"/*.tex "$HOME/workspace/user-data/sam-tfe/Levels"/*.vis; do
+    [ -f "$f" ] && ln -sf "$f" "$SDMC/sam3ds/data/Levels/"
+  done
+  cp -f "$SAM_ROOT/builds/build1-sd/sam3ds/data/Scripts/PersistentSymbols.ini" \
+        "$SDMC/sam3ds/data/Scripts/PersistentSymbols.ini"
+  cp -f "$SAM_ROOT/builds/sd-controls/Controls0.ctl" \
+        "$SDMC/sam3ds/data/Controls/Controls0.ctl" 2>/dev/null || true
+fi
+
+[ -f "$HOME/user/sdmc/3ds/dspfirm.cdc" ] && cp -n "$HOME/user/sdmc/3ds/dspfirm.cdc" "$SDMC/3ds/" 2>/dev/null
+
+if ! xdpyinfo -display :"$DISPLAY_NUM" >/dev/null 2>&1 && ! [ -e /tmp/.X11-unix/X"$DISPLAY_NUM" ]; then
+  Xvfb :"$DISPLAY_NUM" -screen 0 1280x1024x24 >"$EVID/xvfb.log" 2>&1 &
+  sleep 2
+fi
+export DISPLAY=:"$DISPLAY_NUM"
+export LD_LIBRARY_PATH="$GLSHIM${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+azahar_pids() {
+  local p
+  for p in $(pgrep -f "$AZAHAR_BIN" 2>/dev/null); do
+    if [ "$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | sed -n 2p)" = "$ROM" ]; then
+      echo "$p"
+    fi
+  done
+  return 0
+}
+for p in $(azahar_pids); do kill -9 "$p" 2>/dev/null || true; done
+
+echo "== launching Azahar: $ROM (mode=$MODE)"
+(cd "$OUT" && "$AZAHAR_SH" "$ROM" >"$EVID/azahar-stdout.log" 2>&1) &
+AZPID=$!
+
+shot() {
+  ffmpeg -y -loglevel error -f x11grab -i :"$DISPLAY_NUM" -frames:v 1 "$1" 2>/dev/null || \
+    echo "screenshot failed for $1" >&2
+}
+
+# wait for the selector (or, in auto mode, for the boot to proceed)
+sleep 45
+shot "$EVID/shot-1-selector.png"
+
+if [ "$MODE" != "auto" ]; then
+  export LD_LIBRARY_PATH="$HOME/workspace/toolchain/azahar/syslibs/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH"
+  WID=$("$XCTL" list "$DISPLAY" 2>/dev/null | grep "Azahar 2" | head -1 | awk '{print $1}')
+  [ -z "${WID:-}" ] && WID=$("$XCTL" list "$DISPLAY" 2>/dev/null | grep -i azahar | grep -v Selection | head -1 | awk '{print $1}')
+  echo "== azahar window id: ${WID:-none}"
+  if [ -n "${WID:-}" ]; then
+    if [ "$MODE" = "tse" ]; then
+      # Wait until the selector is actually polling (detect line is
+      # written just before the UI loop), then give it time to be
+      # on screen before the D-down edge -- an edge sent during
+      # frontend init is consumed by the boot loop, not the UI.
+      for w in $(seq 1 12); do
+        grep -q "SELECT detect" "$SDMC/sam3ds/boot.log" 2>/dev/null && break
+        sleep 5
+      done
+      sleep 10
+      # TAP (60 ms), never a long hold: X autorepeat re-fires the
+      # key during a hold, and every repeat toggles the highlight
+      # again -- a held D-down is a coin flip (two gate runs lost
+      # it). 60 ms stays under the autorepeat delay: one edge.
+      "$XCTL" tap "$DISPLAY" "$WID" "g" || true       # D-pad down -> highlight TSE
+      sleep 8
+      shot "$EVID/shot-2-highlight-tse.png"
+    fi
+    "$XCTL" key "$DISPLAY" "$WID" "a" 800 || true     # A -> boot highlighted game
+    # Emulation on a contended host can run at <10% speed, and a
+    # short keypress can fall between the selector's HID polls.
+    # Retry A until the boot log records the choice (max ~48 s).
+    for try in 1 2 3 4; do
+      sleep 12
+      if grep -q "SELECT choice=" "$SDMC/sam3ds/boot.log" 2>/dev/null; then
+        echo "== selector choice recorded (try $try)"
+        break
+      fi
+      echo "== no choice yet; re-pressing A (try $try)"
+      "$XCTL" key "$DISPLAY" "$WID" "a" 800 || true
+    done
+  fi
+fi
+
+sleep 80
+shot "$EVID/shot-3-menu.png"
+
+if [ "$MODE" = "load" ]; then
+  ENGLOG="$SDMC/sam3ds/build21.log"
+  # Patient, log-driven driving: emulation on a contended host can
+  # run at ~10% speed, so fixed sleeps undershoot everything. Poll
+  # the engine log; send A (New Game, then difficulty) spaced out
+  # until the load starts; then poll for game-on up to ~25 min.
+  echo "== load: polling for game-on (A presses spaced, up to 1500 s)"
+  GAMEON=0
+  for i in $(seq 1 100); do
+    sleep 15
+    if [ -f "$ENGLOG" ] && grep -q "LOAD state done / game on" "$ENGLOG"; then
+      echo "== load: game-on seen after ~$((i*15)) s of polling"
+      GAMEON=1
+      break
+    fi
+    case $i in
+      4|8|12|16|20)
+        if [ -n "${WID:-}" ]; then
+          echo "== load: sending A (poll $i)"
+          "$XCTL" key "$DISPLAY" "$WID" "a" 800 || true
+        fi
+        ;;
+    esac
+    if [ $((i % 8)) -eq 0 ]; then shot "$EVID/shot-load-$i.png"; fi
+  done
+  shot "$EVID/shot-5-inworld.png"
+  sleep 5
+  if [ -n "${WID:-}" ]; then
+    "$XCTL" key "$DISPLAY" "$WID" "a" 800 || true     # A -> skip intro watch (or fire)
+    sleep 5
+    shot "$EVID/shot-6-after-skip.png"
+    if [ -f "$ENGLOG" ] && grep -q "STATE computer-on" "$ENGLOG"; then
+      echo "== load: computer is on; probing B exit"
+      "$XCTL" key "$DISPLAY" "$WID" "s" 800 || true   # B -> exit computer
+      sleep 4
+      shot "$EVID/shot-7-after-b.png"
+    fi
+  fi
+fi
+
+for p in $(azahar_pids); do kill -9 "$p" 2>/dev/null || true; done
+kill -9 "$AZPID" 2>/dev/null || true
+sleep 2
+
+cp -f "$SDMC"/sam3ds/boot.log "$EVID/boot.log" 2>/dev/null || true
+cp -f "$SDMC"/sam3ds/build21.log "$EVID/engine-tfe.log" 2>/dev/null || true
+cp -f "$SDMC"/sam3ds-tse/build21.log "$EVID/engine-tse.log" 2>/dev/null || true
+cp -f "$SDMC"/sam3ds/lastgame.ini "$EVID/lastgame.ini" 2>/dev/null || true
+cp -f "$USERDIR/log/azahar_log.txt" "$EVID/" 2>/dev/null || true
+echo "== evidence: $EVID"
+ls -la "$EVID"
+for l in "$EVID"/engine-tfe.log "$EVID"/engine-tse.log; do
+  [ -f "$l" ] && { echo "--- $l (key lines)"; grep -E "Loading game library|Reading levels|SAM3DS B21 SCAN|PARLOAD|LOADTIMER|FREEGUARD|game on|SKIP|netricsa|first time|Cannot|unknown lib|Fatal" "$l" | head -12; }
+done
