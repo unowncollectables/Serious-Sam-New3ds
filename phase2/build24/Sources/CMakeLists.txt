@@ -1,0 +1,1429 @@
+cmake_minimum_required(VERSION 3.7.2)
+project(SeriousEngine)
+
+# Set @rpath for Mac OS X shared library install names.
+#cmake_policy(SET CMP0042 NEW)
+
+# Use system SDL2 is on by default
+option(USE_SYSTEM_SDL2 "Use systems sdl2 development files" On)
+option(USE_SYSTEM_ZLIB "Use systems zlib development files" On)
+option(USE_CCACHE "Set to ON to use ccache if present in the system" ${USE_CCACHE})
+
+option(STATIC_GAMELIBS "Link Game/Entities/Shaders libs into the main ELF" Off)
+option(STATIC_LIBVORBIS "Link libvorbis/libogg into the main ELF" On)
+option(N3DS "Compile for Nintendo 3DS (devkitARM/libctru)" FALSE)
+
+# fallback for cmake versions without add_compile_options # RAKE! Borrowed from dhewm3 project
+if(NOT COMMAND add_compile_options)
+	function(add_compile_options)
+		foreach(arg ${ARGN})
+			set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${arg}" PARENT_SCOPE)
+			set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${arg}" PARENT_SCOPE)
+		endforeach()
+	endfunction()
+endif()
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+include(CheckCXXCompilerFlag)
+include(ParserAndScanner)
+
+# ssam expects the libs to be in Debug/
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/Debug)
+
+if(USE_CCACHE)
+    find_program(CCACHE_FOUND ccache)
+    if(CCACHE_FOUND)
+        set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE ccache)
+        set_property(GLOBAL PROPERTY RULE_LAUNCH_LINK ccache)
+    endif()
+endif()
+
+if(VITA)
+    set(STATIC_GAMELIBS TRUE)
+    set(STATIC_LIBVORBIS TRUE)
+    set(USE_ASM FALSE)
+endif()
+
+if(N3DS)
+    # SAM3DS: New 3DS — no dynamic loading on device; everything static,
+    # portable C only (x86 asm paths are meaningless on ARM11).
+    set(STATIC_GAMELIBS TRUE)
+    set(STATIC_LIBVORBIS TRUE)
+    set(USE_ASM FALSE)
+    # SAM3DS: devkitPro portlibs ships no float libvorbis for 3DS — only
+    # Tremor (libvorbisidec, integer decoder, in portlibs). The engine has
+    # a first-class USE_TREMOR path (tremor/ivorbisfile.h, tremor ov_read
+    # signature), and integer decode suits ARM11. Cache-FORCE because the
+    # option() declaration for USE_TREMOR comes later in this file.
+    set(USE_TREMOR TRUE CACHE BOOL "Use Tremor instead of Vorbis" FORCE)
+endif()
+
+if(STATIC_GAMELIBS)
+    add_definitions(-DSTATIC_GAMELIBS=1)
+endif()
+
+if(STATIC_LIBVORBIS)
+    add_definitions(-DSTATIC_LIBVORBIS=1)
+endif()
+
+# Use systemwide SDL2 or custom build
+# RAKE!: Find a way to use their custom built library if
+# they want to use that instead or if their system only
+# allows for a setup like this. Maybe use a SDL2_DIR var or
+# some thing set in the system enviroment.
+if(NOT USE_SYSTEM_SDL2)
+    include_directories(${CMAKE_SOURCE_DIR}/External/SDL2)
+else()
+    find_package(SDL2 REQUIRED)
+    if(SDL2_FOUND)
+	include_directories(${SDL2_INCLUDE_DIR})
+    else()
+        message(FATAL_ERROR "Error USE_SYSTEM_SDL2 is set but neccessary developer files are missing")
+    endif()
+endif()
+
+if(USE_SYSTEM_ZLIB)
+    find_package(ZLIB REQUIRED)
+    if(ZLIB_FOUND)
+        include_directories(${ZLIB_INCLUDE_DIRS})
+    else()
+        message(FATAL_ERROR "Error! USE_SYSTEM_ZLIB is set but neccessary developer files are missing")
+    endif()
+endif()
+
+# RAKE! Where to install the binaries.
+if(CMAKE_INSTALL_PREFIX STREQUAL "/usr/local" OR CMAKE_INSTALL_PREFIX STREQUAL "") # Only works for linux since I don't
+                                                                                   # know what default is for windows/macos/freebsd.
+    set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/../") # set install path to project root directory since
+                                                        # since one wasn't set during config
+    set(LOCAL_INSTALL TRUE)
+endif()
+
+# Set up some sanity stuff...
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME MATCHES "GNU|kFreeBSD")
+    SET(LINUX TRUE)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    SET(FREEBSD TRUE)
+endif()
+if(APPLE)
+    SET(MACOSX TRUE)
+endif()
+if(MSVC)
+    SET(WINDOWS TRUE)
+endif()
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "None Debug Release RelWithDebInfo MinSizeRel" FORCE)
+endif()
+SET(DEBUG FALSE)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    SET(DEBUG TRUE)
+endif()
+
+## ** RAKE! start compiler specific flags section **
+## ** RAKE! Borrowed from dhewm3 project, need to **
+## ** RAKE! clean up for SeriousEngine use. Also  **
+## ** RAKE! need to make this pandora safe.	  **
+# compiler specific flags
+if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_COMPILER_ID STREQUAL "AppleClang")
+	# This section and the like are for flags/defines that can be shared between 
+	# c and c++ compile options
+	add_compile_options(-Wall)
+	add_compile_options(-pipe)
+	if(NOT VITA)
+		# on the vita we only want fPIC on shared libraries
+		add_compile_options(-fPIC)
+	endif()
+	if(NOT PANDORA AND NOT PYRA AND NOT VITA AND NOT (MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64") AND NOT (CMAKE_SYSTEM_PROCESSOR MATCHES "^arm"))
+		# SAM3DS: -march=native is meaningless/harmful when cross-compiling
+		# for ARM (New 3DS); the toolchain file supplies the arch flags.
+		add_compile_options(-march=native)
+	endif()
+	if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm.*")
+		if(N3DS)
+		# SAM3DS: ARM11 MPCore has VFPv2 and no NEON; the toolchain file
+		# supplies the arch flags (-march=armv6k -mfloat-abi=hard).
+		add_compile_options(-fsigned-char)
+		elseif(PYRA)
+		add_compile_options(-mfpu=neon-vfpv4)
+		add_compile_options(-mcpu=cortex-a15)
+		add_compile_options(-mfloat-abi=hard)
+		add_compile_options(-marm)
+                elseif(NOT (MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
+                    add_compile_options(-mfpu=neon)
+		else()
+		add_compile_options(-mfpu=neon)
+		endif()
+		add_compile_options(-fsigned-char)
+	endif()
+        add_compile_options(-fno-strict-aliasing)
+	add_definitions(-D_REENTRANT=1)
+	add_definitions(-D_MT=1)
+
+	## Add your custom C and CXX flags on the command line aka -DCMAKE_C_FLAGS=-std=c98 or -DCMAKE_CXX_FLAGS=-std=c++11
+
+	## For C flags
+        set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS} -g -D_DEBUG=1 -DDEBUG=1 -O0")
+        if(PANDORA)
+            set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3 -faligned-new -ffast-math")
+            set(CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3  -faligned-new -ffast-math")
+            set(CMAKE_C_FLAGS_MINSIZEREL "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -Os -ffast-math")
+        elseif(PYRA)
+            set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3 -marm -faligned-new -ffast-math")
+            set(CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3 -marm -faligned-new -ffast-math")
+            set(CMAKE_C_FLAGS_MINSIZEREL "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -Os -marm -ffast-math")
+        elseif(MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+            set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O0 -fno-unsafe-math-optimizations")
+            set(CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O0 -fno-unsafe-math-optimizations")
+            set(CMAKE_C_FLAGS_MINSIZEREL "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -O0 -fno-unsafe-math-optimizations")
+        else()
+            set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3 -fno-unsafe-math-optimizations")
+            set(CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3 -fno-unsafe-math-optimizations")
+            set(CMAKE_C_FLAGS_MINSIZEREL "${CMAKE_C_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -Os -fno-unsafe-math-optimizations")
+        endif()
+
+	## For C++ flags
+        set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS} -g -D_DEBUG=1 -DDEBUG=1 -O0")
+        if(PANDORA)
+            set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -O3  -faligned-new -ffast-math")
+            set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3  -faligned-new -ffast-math")
+            set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -Os -ffast-math")
+        elseif(PYRA)
+            set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -O3 -marm -faligned-new -ffast-math")
+            set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3 -marm -faligned-new -ffast-math")
+            set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -Os -marm -ffast-math")
+        elseif(MACOSX AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+            set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -O0 -fno-unsafe-math-optimizations")
+            set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O0 -fno-unsafe-math-optimizations") ## RAKE! Does -DNDEBUG=1 and -D_NDEBUG=1 mess with RelWithDebInfo?
+            set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -O0 -fno-unsafe-math-optimizations")
+        else()
+            set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -O3 -fno-unsafe-math-optimizations")
+            set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -g -O3 -fno-unsafe-math-optimizations") ## RAKE! Does -DNDEBUG=1 and -D_NDEBUG=1 mess with RelWithDebInfo?
+            set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS} -DNDEBUG=1 -D_NDEBUG=1 -Os -fno-unsafe-math-optimizations")
+        endif()
+
+	# TODO fix these warnings
+	add_compile_options(-Wno-switch)
+	add_compile_options(-Wno-char-subscripts)
+	add_compile_options(-Wno-unknown-pragmas)
+	add_compile_options(-Wno-unused-variable) # TODO: maybe only enable this for Entities
+	add_compile_options(-Wno-unused-value)    # same here (the Scripts generate tons of unused variables and values)
+	add_compile_options(-Wno-missing-braces)
+	add_compile_options(-Wno-overloaded-virtual)
+	add_compile_options(-Wno-invalid-offsetof)
+	#MESSAGE(WARNING, "re-enable some of the warnings some day!")
+
+	if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
+		# !!! FIXME: turn a bunch of these off, this is just for now. I hope.  --ryan.
+		add_compile_options(-Wno-c++11-compat-deprecated-writable-strings)
+	endif()
+
+	if(MACOSX)
+		add_definitions(-DPLATFORM_UNIX=1)
+    		add_definitions(-DPLATFORM_MACOSX=1)
+    		add_definitions(-DPRAGMA_ONCE=1)
+	elseif(WINDOWS)
+		add_definitions(-DPLATFORM_WIN32=1)
+    		add_definitions(-DPRAGMA_ONCE=1)
+                add_definitions(-D_CRT_SECURE_NO_WARNINGS=1)
+                add_definitions(-D_CRT_SECURE_NO_DEPRECATE=1)
+	elseif(LINUX)
+	    	set(CMAKE_SKIP_RPATH ON CACHE BOOL "Skip RPATH" FORCE)
+    		add_definitions(-DPLATFORM_UNIX=1)
+    		add_definitions(-D_FILE_OFFSET_BITS=64)
+    		add_definitions(-D_LARGEFILE_SOURCE=1)
+    		add_definitions(-DPRAGMA_ONCE=1)
+	elseif(FREEBSD)
+    		set(CMAKE_SKIP_RPATH ON CACHE BOOL "Skip RPATH" FORCE)
+    		add_definitions(-DPLATFORM_UNIX=1)
+    		add_definitions(-DPLATFORM_FREEBSD=1)
+    		add_definitions(-D_FILE_OFFSET_BITS=64)
+    		add_definitions(-D_LARGEFILE_SOURCE=1)
+    		add_definitions(-DPRAGMA_ONCE=1)
+    		include_directories("/usr/local/include")
+    elseif(VITA)
+    		add_definitions(-DPLATFORM_UNIX=1)
+    		add_definitions(-DPLATFORM_PSVITA=1)
+    		add_definitions(-DPRAGMA_ONCE=1)
+    		add_compile_options(-fno-short-enums -fno-optimize-sibling-calls)
+    		list(APPEND ADDITIONAL_ENGINE_SRCS Engine/Base/PSVita/PSVitaInput.cpp)
+    elseif(N3DS)
+    		# SAM3DS: PLATFORM_UNIX is what makes Engine/Base/Types.h map
+    		# the MSVC types (__int64/__uint64, WINAPI, stricmp, ...) —
+    		# without it the build dies in the __int64 cascade.
+    		add_definitions(-DPLATFORM_UNIX=1)
+    		add_definitions(-DPLATFORM_3DS=1)
+    		add_definitions(-D_FILE_OFFSET_BITS=64)
+    		add_definitions(-D_LARGEFILE_SOURCE=1)
+    		add_definitions(-DPRAGMA_ONCE=1)
+		# SAM3DS (patch 22, Build 16; night-shift/trigger-message-audit.md):
+		# ROOT-CAUSE FIX for the Builds 11-15 state-read heap corruption.
+		# The engine's serialization invariant is "an enum property is a
+		# 4-byte INDEX" (.wld format, ReadProperties_t/WriteProperties_t),
+		# but ARM EABI GCC defaults to short enums, making every C++ enum
+		# field 1 byte; ReadProperties_t's 4-byte INDEX store for the last
+		# of CTrigger's ten 1-byte EventEType fields then zeroed the low
+		# byte of m_strMessage's buffer pointer, and the Message read
+		# freed ptr & ~0xFF. The Vita branch above has carried this exact
+		# flag all along; the N3DS branch missed it. FULL REBUILD: the
+		# flag changes class layouts (sizeof(EventEType) 1->4,
+		# offsetof(CTrigger, m_strMessage) 292->320).
+		add_compile_options(-fno-short-enums)
+		# SAM3DS (patch 07): boot-marker TU -- its prioritized
+		# constructor is the earliest our-code hook in the binary
+		# (see Engine/Base/SDL/BootMark3DS.h).
+		list(APPEND ADDITIONAL_ENGINE_SRCS SeriousSam/BootMark3DS.cpp)
+		# SAM3DS (Phase 2): citro3d driver glue for the GAT_CTR backend
+		# (the wrapper pointers themselves are in Gfx_wrapper_CTR.cpp,
+		# included by Gfx_wrapper.cpp).
+		list(APPEND ADDITIONAL_ENGINE_SRCS Engine/Graphics/Gfx_CTR.cpp)
+	endif()
+	
+        if(MACOSX OR LINUX OR FREEBSD)
+		add_compile_options(-pthread)
+                add_compile_options(-fsigned-char)
+	endif()
+
+	if(CMAKE_COMPILER_IS_GNUCC)
+	    	# !!! FIXME: turn a bunch of these off, this is just for now. I hope.  --ryan.
+    		add_compile_options(-Wno-invalid-offsetof)
+	endif()
+
+elseif(MSVC) # RAKE! I don't know if this will build with MSVC
+	add_compile_options(/W4)
+	add_compile_options(/wd4100) # unreferenced formal parameter
+	add_compile_options(/wd4127) # conditional expression is constant
+	add_compile_options(/wd4244) # possible loss of data
+	add_compile_options(/wd4245) # signed/unsigned mismatch
+	add_compile_options(/wd4267) # possible loss of data
+	add_compile_options(/wd4714) # 'function' marked as __forceinline not inlined
+	add_compile_options(/wd4996) # 'function': was declared deprecated
+	add_compile_options(/wd4068) # unknown pragma
+        set(CMAKE_C_FLAGS_DEBUG "-D_DEBUG /Od /Zi /MDd")
+	set(CMAKE_C_FLAGS_RELEASE "/Ox /Oy /MD")
+	set(CMAKE_C_FLAGS_RELWITHDEBINFO "/Ox /Oy /Zi /MD")
+	set(CMAKE_C_FLAGS_MINSIZEREL "/Ox /Oy /Os /MD")
+else()
+	message(FATAL_ERROR "Unsupported compiler")
+endif()
+
+## ** RAKE! end compiler specific flags section **
+
+if(DEBUG)
+    set(DEBUGSUFFIX "D")
+else()
+    set(DEBUGSUFFIX "")
+endif()
+
+option(USE_ASM "Use ASM code" TRUE)
+if (USE_ASM)
+    MESSAGE(STATUS "Using assembler code (when available)")
+else()
+    add_definitions(-DUSE_PORTABLE_C=1)
+    MESSAGE(STATUS "Using portable C instead of all ASM")
+endif()
+
+option(USE_I386_NASM_ASM "Use i386 nasm ASM code" FALSE)
+
+if (USE_ASM AND USE_I386_NASM_ASM)
+    # You need the Netwide Assembler (NASM) to build this on Intel systems.
+    #   http://nasm.sf.net/
+    add_definitions(-DUSE_I386_NASM_ASM=1)
+    if (MACOSX)
+        set(ASMOBJFMT "macho")
+        list(APPEND ASMFLAGS --prefix _)
+    elseif(WINDOWS)
+        set(ASMOBJFMT "win32")
+    else()
+        set(ASMOBJFMT "elf")
+    endif()
+    MESSAGE(STATUS "Using i386 nasm ASM")
+else()
+    MESSAGE(STATUS "Not using i386 nasm ASM")
+endif()
+
+option(PANDORA "Compile for Pandora" FALSE)
+if (PANDORA)
+    add_definitions(-DPLATFORM_PANDORA=1)
+endif()
+
+option(PYRA "Compile for Pyra" FALSE)
+if (PYRA)
+    add_definitions(-DPLATFORM_PYRA=1)
+endif()
+
+option(USE_TREMOR "Use Tremor instead of Vorbis" FALSE)
+if (USE_TREMOR)
+    add_definitions(-DUSE_TREMOR=1)
+endif()
+
+option(TFE "Compile a The First Encounter version" FALSE)
+# SAM3DS Build 20 (patch 27): on the combined N3DS build FIRST_ENCOUNTER
+# is NOT a global define -- it becomes a per-target define on the
+# TFE-flavoured targets only (Entities, Game, ssamobj), so one tree
+# builds both library sets and links them into one title. Non-N3DS
+# single-game builds keep the legacy global define.
+if (TFE)
+ if(NOT N3DS)
+  add_definitions(-DFIRST_ENCOUNTER=1)
+ endif()
+ set(MP "")
+else()
+ set(MP "MP")
+endif()
+
+
+option(USE_SINGLE_THREAD "Use Single Threaded version" FALSE)
+if(USE_SINGLE_THREAD)
+ add_definitions(-DSINGLE_THREADED=1)
+endif()
+
+
+include_directories(
+    .
+    ${CMAKE_SOURCE_DIR}/External/libogg/include
+)
+if(USE_TREMOR)
+if(PANDORA)
+    include_directories(/mnt/utmp/codeblocks/usr/include/tremor)
+else()
+    # !!!Do something here!
+endif()
+else()
+    include_directories(External/libvorbis/include)
+endif()
+
+# Build ECC from source if there wasn't a prebuilt-one specified on the command line.
+#  Normally we build it here, but we might need a prebuilt, native binary if
+#  we're cross-compiling the rest of the game.
+if(ECC)
+    # Use given ecc.
+elseif(CMAKE_CROSSCOMPILING)
+    message(FATAL_ERROR "ECC variable must point to native ecc binary when cross-compiling.")
+else()
+    add_subdirectory(Ecc)
+    set(ECC ecc)
+endif()
+
+macro(entity _NAME)
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/${_NAME}.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/${_NAME}.h" "${CMAKE_CURRENT_SOURCE_DIR}/${_NAME}_tables.h"
+        MAIN_DEPENDENCY "${CMAKE_CURRENT_SOURCE_DIR}/${_NAME}.es"
+        DEPENDS ${ECC}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMAND ${ECC}
+        ARGS "${_NAME}.es"
+    )
+    list(APPEND ENTITIES_CPP "${CMAKE_CURRENT_SOURCE_DIR}/${_NAME}.cpp")
+    list(APPEND ENTITIES_H "${CMAKE_CURRENT_SOURCE_DIR}/${_NAME}.h")
+    list(APPEND ENTITIES_H "${CMAKE_CURRENT_SOURCE_DIR}/${_NAME}_tables.h")
+endmacro()
+
+set(ENTITIES_CPP "")
+set(ENTITIES_H "")
+entity(Engine/Classes/BaseEvents)
+entity(Engine/Classes/MovableBrushEntity)
+entity(Engine/Classes/MovableEntity)
+entity(Engine/Classes/MovableModelEntity)
+entity(Engine/Classes/PlayerEntity)
+if(STATIC_GAMELIBS)
+    list(APPEND ENTITIES_CPP "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Entities/FakeExports.cpp")
+endif()
+set(ENGINE_ENTITIES_CPP ${ENTITIES_CPP})
+
+set(ENTITIES_CPP "")
+# SAM3DS Build 20 (patch 27): both entity lists are always collected.
+# The TFE list is snapshotted into SAM3DS_TFE_ENTITIES_CPP at the
+# else() below, the MP list into SAM3DS_MP_ENTITIES_CPP at the endif();
+# ENTITIES_CPP is then restored to the legacy single-game selection so
+# non-combined builds behave exactly as before.
+ entity(Entities/Acid)
+ entity(Entities/AirWave)
+ entity(Entities/AmmoItem)
+ entity(Entities/AmmoPack)
+ entity(Entities/AnimationChanger)
+ entity(Entities/AnimationHub)
+ entity(Entities/ArmorItem)
+ entity(Entities/BackgroundViewer)
+ entity(Entities/BasicEffects)
+ entity(Entities/Beast)
+ entity(Entities/BigHead)
+ entity(Entities/BlendController)
+ entity(Entities/BloodSpray)
+ entity(Entities/Boneman)
+ entity(Entities/Bouncer)
+ entity(Entities/Bullet)
+ entity(Entities/Camera)
+ entity(Entities/CameraMarker)
+ entity(Entities/CannonBall)
+ entity(Entities/Catman)
+ entity(Entities/Copier)
+ entity(Entities/Counter)
+ entity(Entities/CrateRider)
+ entity(Entities/CyborgBike)
+ entity(Entities/Cyborg)
+ entity(Entities/Damager)
+ entity(Entities/Debris)
+ entity(Entities/DestroyableArchitecture)
+ entity(Entities/Devil)
+ entity(Entities/DevilMarker)
+ entity(Entities/DevilProjectile)
+ entity(Entities/DoorController)
+ entity(Entities/Dragonman)
+ entity(Entities/EffectMarker)
+ entity(Entities/Effector)
+ entity(Entities/Elemental)
+ entity(Entities/EnemyBase)
+ entity(Entities/EnemyCounter)
+ entity(Entities/EnemyDive)
+ entity(Entities/EnemyFly)
+ entity(Entities/EnemyMarker)
+ entity(Entities/EnemyRunInto)
+ entity(Entities/EnemySpawner)
+ entity(Entities/EnvironmentBase)
+ entity(Entities/EnvironmentMarker)
+ entity(Entities/Eruptor)
+ entity(Entities/Eyeman)
+ entity(Entities/Fish)
+ entity(Entities/Fishman)
+ entity(Entities/Flame)
+ entity(Entities/FogMarker)
+ #entity(Entities/GhostBusterRay)
+ entity(Entities/Gizmo)
+ entity(Entities/Global)
+ entity(Entities/GradientMarker)
+ entity(Entities/GravityMarker)
+ entity(Entities/GravityRouter)
+ entity(Entities/HazeMarker)
+ entity(Entities/Headman)
+ entity(Entities/HealthItem)
+ entity(Entities/Huanman)
+ entity(Entities/Item)
+ entity(Entities/KeyItem)
+ entity(Entities/Light)
+ entity(Entities/Lightning)
+ entity(Entities/LightStyle)
+ entity(Entities/Mamut)
+ entity(Entities/Mamutman)
+ entity(Entities/Mantaman)
+ entity(Entities/Marker)
+ entity(Entities/MessageHolder)
+ entity(Entities/MessageItem)
+ entity(Entities/MirrorMarker)
+ entity(Entities/ModelDestruction)
+ entity(Entities/ModelHolder2)
+ entity(Entities/ModelHolder)
+ entity(Entities/MovingBrush)
+ entity(Entities/MovingBrushMarker)
+ entity(Entities/MusicChanger)
+ entity(Entities/MusicHolder)
+ entity(Entities/NavigationMarker)
+ entity(Entities/ParticlesHolder)
+ entity(Entities/Pendulum)
+ entity(Entities/Pipebomb)
+ entity(Entities/PlayerActionMarker)
+ entity(Entities/PlayerAnimator)
+ entity(Entities/Player)
+ entity(Entities/PlayerMarker)
+ entity(Entities/PlayerView)
+ entity(Entities/PlayerWeaponsEffects)
+ entity(Entities/PlayerWeapons)
+ entity(Entities/Projectile)
+ entity(Entities/PyramidSpaceShip)
+ entity(Entities/PyramidSpaceShipMarker)
+ entity(Entities/Reminder)
+ entity(Entities/RobotDriving)
+ entity(Entities/RobotFixed)
+ entity(Entities/RobotFlying)
+ entity(Entities/RollingStone)
+ entity(Entities/Scorpman)
+ entity(Entities/Ship)
+ entity(Entities/ShipMarker)
+ entity(Entities/SoundHolder)
+ entity(Entities/StormController)
+ entity(Entities/Switch)
+ entity(Entities/Teleport)
+ entity(Entities/TouchField)
+ entity(Entities/Trigger)
+ entity(Entities/Twister)
+ entity(Entities/VoiceHolder)
+ entity(Entities/Walker)
+ entity(Entities/Watcher)
+ entity(Entities/WatchPlayers)
+ entity(Entities/Water)
+ entity(Entities/WeaponItem)
+ entity(Entities/Werebull)
+ entity(Entities/Woman)
+ entity(Entities/WorldBase)
+ entity(Entities/WorldLink)
+ entity(Entities/WorldSettingsController)
+# SAM3DS Build 20 (patch 27): snapshot the TFE entity list, then
+# collect the MP list into a fresh ENTITIES_CPP.
+set(SAM3DS_TFE_ENTITIES_CPP ${ENTITIES_CPP})
+set(ENTITIES_CPP "")
+ entity(EntitiesMP/AirElemental)
+ entity(EntitiesMP/AirShockwave)
+ entity(EntitiesMP/AmmoItem)
+ entity(EntitiesMP/AmmoPack)
+ entity(EntitiesMP/AnimationChanger)
+ entity(EntitiesMP/AnimationHub)
+ entity(EntitiesMP/AreaMarker)
+ entity(EntitiesMP/ArmorItem)
+ entity(EntitiesMP/BackgroundViewer)
+ entity(EntitiesMP/BasicEffects)
+ entity(EntitiesMP/Beast)
+ entity(EntitiesMP/BigHead)
+ entity(EntitiesMP/BlendController)
+ entity(EntitiesMP/BloodSpray)
+ entity(EntitiesMP/Boneman)
+ entity(EntitiesMP/Bouncer)
+ entity(EntitiesMP/Bullet)
+ entity(EntitiesMP/Camera)
+ entity(EntitiesMP/CameraMarker)
+ entity(EntitiesMP/CannonBall)
+ entity(EntitiesMP/CannonRotating)
+ entity(EntitiesMP/CannonStatic)
+ entity(EntitiesMP/ChainsawFreak)
+ entity(EntitiesMP/Copier)
+ entity(EntitiesMP/Counter)
+ entity(EntitiesMP/CrateBus)
+ entity(EntitiesMP/CrateRider)
+ entity(EntitiesMP/CreditsHolder)
+ entity(EntitiesMP/Damager)
+ entity(EntitiesMP/Debris)
+ entity(EntitiesMP/DebugEntityStatesDisplay)
+ entity(EntitiesMP/Demon)
+ entity(EntitiesMP/DestroyableArchitecture)
+ entity(EntitiesMP/Devil)
+ entity(EntitiesMP/DevilMarker)
+ entity(EntitiesMP/DevilProjectile)
+ entity(EntitiesMP/DoorController)
+ entity(EntitiesMP/Dragonman)
+ entity(EntitiesMP/EffectMarker)
+ entity(EntitiesMP/Effector)
+ entity(EntitiesMP/Elemental)
+ entity(EntitiesMP/EnemyBase)
+ entity(EntitiesMP/EnemyCounter)
+ entity(EntitiesMP/EnemyDive)
+ entity(EntitiesMP/EnemyFly)
+ entity(EntitiesMP/EnemyMarker)
+ entity(EntitiesMP/EnemyRunInto)
+ entity(EntitiesMP/EnemySpawner)
+ entity(EntitiesMP/EnvironmentBase)
+ entity(EntitiesMP/EnvironmentMarker)
+ entity(EntitiesMP/EnvironmentParticlesHolder)
+ entity(EntitiesMP/Eruptor)
+ entity(EntitiesMP/ExotechLarva)
+ entity(EntitiesMP/ExotechLarvaBattery)
+ entity(EntitiesMP/ExotechLarvaCharger)
+ entity(EntitiesMP/Eyeman)
+ entity(EntitiesMP/Fireworks)
+ entity(EntitiesMP/Fish)
+ entity(EntitiesMP/Flame)
+ entity(EntitiesMP/FogMarker)
+ entity(EntitiesMP/Gizmo)
+ entity(EntitiesMP/Global)
+ entity(EntitiesMP/GradientMarker)
+ entity(EntitiesMP/GravityMarker)
+ entity(EntitiesMP/GravityRouter)
+ entity(EntitiesMP/Grunt)
+ entity(EntitiesMP/GruntSka)
+ entity(EntitiesMP/Guffy)
+ entity(EntitiesMP/HazeMarker)
+ entity(EntitiesMP/Headman)
+ entity(EntitiesMP/HealthItem)
+ entity(EntitiesMP/HudPicHolder)
+ entity(EntitiesMP/Item)
+ entity(EntitiesMP/KeyItem)
+ entity(EntitiesMP/LarvaOffspring)
+ entity(EntitiesMP/Light)
+ entity(EntitiesMP/Lightning)
+ entity(EntitiesMP/Marker)
+ entity(EntitiesMP/MessageHolder)
+ entity(EntitiesMP/MessageItem)
+ entity(EntitiesMP/MeteorShower)
+ entity(EntitiesMP/MirrorMarker)
+ entity(EntitiesMP/ModelDestruction)
+ entity(EntitiesMP/ModelHolder)
+ entity(EntitiesMP/ModelHolder2)
+ entity(EntitiesMP/ModelHolder3)
+ entity(EntitiesMP/MovingBrush)
+ entity(EntitiesMP/MovingBrushMarker)
+ entity(EntitiesMP/MusicChanger)
+ entity(EntitiesMP/MusicHolder)
+ entity(EntitiesMP/NavigationMarker)
+ entity(EntitiesMP/ParticlesHolder)
+ entity(EntitiesMP/Pendulum)
+ entity(EntitiesMP/PhotoAlbum)
+ entity(EntitiesMP/Pipebomb)
+ entity(EntitiesMP/Player)
+ entity(EntitiesMP/PlayerActionMarker)
+ entity(EntitiesMP/PlayerAnimator)
+ entity(EntitiesMP/PlayerMarker)
+ entity(EntitiesMP/PlayerView)
+ entity(EntitiesMP/PlayerWeapons)
+ entity(EntitiesMP/PlayerWeaponsEffects)
+ entity(EntitiesMP/PowerUpItem)
+ entity(EntitiesMP/Projectile)
+ entity(EntitiesMP/PyramidSpaceShip)
+ entity(EntitiesMP/PyramidSpaceShipMarker)
+ entity(EntitiesMP/Reminder)
+ entity(EntitiesMP/RollingStone)
+ entity(EntitiesMP/Santa)
+ entity(EntitiesMP/Scorpman)
+ entity(EntitiesMP/ScrollHolder)
+ entity(EntitiesMP/SeriousBomb)
+ entity(EntitiesMP/Ship)
+ entity(EntitiesMP/ShipMarker)
+ entity(EntitiesMP/Shooter)
+ entity(EntitiesMP/SoundHolder)
+ entity(EntitiesMP/SpawnerProjectile)
+ entity(EntitiesMP/Spinner)
+ entity(EntitiesMP/StormController)
+ entity(EntitiesMP/Summoner)
+ entity(EntitiesMP/SummonerMarker)
+ entity(EntitiesMP/Switch)
+ entity(EntitiesMP/TacticsChanger)
+ entity(EntitiesMP/TacticsHolder)
+ entity(EntitiesMP/Teleport)
+ entity(EntitiesMP/Terrain)
+ entity(EntitiesMP/TextFXHolder)
+ entity(EntitiesMP/TimeController)
+ entity(EntitiesMP/TouchField)
+ entity(EntitiesMP/Trigger)
+ entity(EntitiesMP/Twister)
+ entity(EntitiesMP/VoiceHolder)
+ entity(EntitiesMP/Walker)
+ entity(EntitiesMP/WatchPlayers)
+ entity(EntitiesMP/Watcher)
+ entity(EntitiesMP/Water)
+ entity(EntitiesMP/WeaponItem)
+ entity(EntitiesMP/Werebull)
+ entity(EntitiesMP/Woman)
+ entity(EntitiesMP/WorldBase)
+ entity(EntitiesMP/WorldLink)
+ entity(EntitiesMP/WorldSettingsController)
+# SAM3DS Build 20 (patch 27): snapshot the MP entity list, then restore
+# ENTITIES_CPP to the legacy single-game selection (the combined N3DS
+# build uses the two snapshots directly). ENTITIES_H has accumulated
+# every generated header across both lists, which is exactly what
+# ParseEntities must depend on.
+set(SAM3DS_MP_ENTITIES_CPP ${ENTITIES_CPP})
+if(TFE)
+ set(ENTITIES_CPP ${SAM3DS_TFE_ENTITIES_CPP})
+else()
+ set(ENTITIES_CPP ${SAM3DS_MP_ENTITIES_CPP})
+endif()
+
+add_custom_target(ParseEntities DEPENDS ${ENTITIES_H})
+
+set(ENTITIESMPLIB "Entities${MP}${DEBUGSUFFIX}")
+if(STATIC_GAMELIBS)
+    if(TFE)
+        set(ENTITIESMPLIB_FAKE_EXPORTS Entities/Common/FakeExports.cpp)
+    else()
+        set(ENTITIESMPLIB_FAKE_EXPORTS EntitiesMP/Common/FakeExports.cpp)
+    endif()
+else()
+    set(ENTITIESMPLIB_FAKE_EXPORTS )
+endif()
+if(TFE)
+ add_library(${ENTITIESMPLIB} SHARED
+     ${ENTITIES_CPP}
+     Entities/Common/Common.cpp
+     Entities/Common/Debris.cpp
+     Entities/Common/Particles.cpp
+     Entities/Common/Stats.cpp
+     Entities/Common/PathFinding.cpp
+     Entities/Common/HUD.cpp
+     Entities/Common/FakeExports.cpp
+     ${ENTITIESMPLIB_FAKE_EXPORTS}
+ )
+else()
+ add_library(${ENTITIESMPLIB} SHARED
+     ${ENTITIES_CPP}
+     EntitiesMP/Common/Common.cpp
+     EntitiesMP/Common/Particles.cpp
+     EntitiesMP/Common/EmanatingParticles.cpp
+     EntitiesMP/Common/PathFinding.cpp
+     EntitiesMP/Common/HUD.cpp
+     EntitiesMP/Common/FakeExports.cpp
+     ${ENTITIESMPLIB_FAKE_EXPORTS}
+ )
+endif()
+
+if(MACOSX)
+    target_link_libraries(${ENTITIESMPLIB} "-undefined dynamic_lookup")
+endif()
+add_dependencies(${ENTITIESMPLIB} ParseEntities)
+
+set(GAMEMPLIB "Game${MP}${DEBUGSUFFIX}")
+if(STATIC_GAMELIBS)
+    set(GAMEMPLIB_FAKE_EXPORTS GameMP/FakeExports.cpp)
+else()
+    set(GAMEMPLIB_FAKE_EXPORTS )
+endif()
+add_library(${GAMEMPLIB} SHARED
+    GameMP/Camera.cpp
+    GameMP/CompMessage.cpp
+    GameMP/CompModels.cpp
+    GameMP/Computer.cpp
+    GameMP/Console.cpp
+    GameMP/Controls.cpp
+    GameMP/Game.cpp
+    GameMP/LCDDrawing.cpp
+    GameMP/LoadingHook.cpp
+    GameMP/NetricsaHID3DS.cpp
+    GameMP/Map.cpp
+    GameMP/SessionProperties.cpp
+    GameMP/WEDInterface.cpp
+    GameMP/FakeExports.cpp
+    ${GAMEMPLIB_FAKE_EXPORTS}
+)
+if(MACOSX)
+    target_link_libraries(${GAMEMPLIB} "-undefined dynamic_lookup")
+endif()
+add_dependencies(${GAMEMPLIB} ParseEntities)
+
+if(N3DS)
+ # SAM3DS Build 20 (patch 27): the combined title's second library set.
+ # The legacy pair above was configured with TFE=ON, so its targets are
+ # "Entities" and "Game"; give them the TFE flavour define (the global
+ # define is gone on this build -- see the TFE option block) and build
+ # the MP-flavoured pair from the same sources without it. The two MP
+ # archives are merged and symbol-prefixed into libsammp.a by the
+ # prefix build rule at the ssam link below; registrations stay
+ # distinct ("Entities"/"Game" vs "EntitiesMP"/"GameMP") and the
+ # runtime remap in CFakeDynamicLoader::DoOpen picks the set.
+ if(NOT TFE)
+  message(FATAL_ERROR "SAM3DS combined build requires -DTFE=ON (names the legacy pair Entities/Game).")
+ endif()
+ target_compile_definitions(${ENTITIESMPLIB} PRIVATE FIRST_ENCOUNTER=1)
+ target_compile_definitions(${GAMEMPLIB} PRIVATE FIRST_ENCOUNTER=1)
+ add_library(EntitiesMP SHARED
+     ${SAM3DS_MP_ENTITIES_CPP}
+     EntitiesMP/Common/Common.cpp
+     EntitiesMP/Common/Particles.cpp
+     EntitiesMP/Common/EmanatingParticles.cpp
+     EntitiesMP/Common/PathFinding.cpp
+     EntitiesMP/Common/HUD.cpp
+     EntitiesMP/Common/FakeExports.cpp
+     EntitiesMP/Common/FakeExports.cpp
+ )
+ add_dependencies(EntitiesMP ParseEntities)
+ add_library(GameMP SHARED
+     GameMP/Camera.cpp
+     GameMP/CompMessage.cpp
+     GameMP/CompModels.cpp
+     GameMP/Computer.cpp
+     GameMP/Console.cpp
+     GameMP/Controls.cpp
+     GameMP/Game.cpp
+     GameMP/LCDDrawing.cpp
+     GameMP/LoadingHook.cpp
+    GameMP/NetricsaHID3DS.cpp
+     GameMP/Map.cpp
+     GameMP/SessionProperties.cpp
+     GameMP/WEDInterface.cpp
+     GameMP/FakeExports.cpp
+     GameMP/FakeExports.cpp
+ )
+ add_dependencies(GameMP ParseEntities)
+endif()
+
+set(SHADERSLIB "Shaders${DEBUGSUFFIX}")
+if(STATIC_GAMELIBS)
+    set(SHADERS_FAKE_EXPORTS Shaders/FakeExports.cpp)
+else()
+    set(SHADERS_FAKE_EXPORTS )
+endif()
+add_library(${SHADERSLIB} SHARED
+    Shaders/AddShader.cpp
+    Shaders/AddShaderDS.cpp
+    Shaders/BaseShader.cpp
+    Shaders/BaseShaderDS.cpp
+    Shaders/BaseTransparent.cpp
+    Shaders/BaseTransparentDS.cpp
+    Shaders/ColorShader.cpp
+    Shaders/Common.cpp
+    Shaders/DetailShader.cpp
+    Shaders/DisplaceShader.cpp
+    Shaders/InvisibleShader.cpp
+    Shaders/MultiLayerShader.cpp
+    Shaders/Reflection.cpp
+    Shaders/ReflectionDS.cpp
+    Shaders/ReftectionAndSpecular.cpp
+    Shaders/ReftectionAndSpecularDS.cpp
+    Shaders/Specular.cpp
+    Shaders/SpecularDS.cpp
+    Shaders/StdH.cpp
+    Shaders/Translucent.cpp
+    ${SHADERS_FAKE_EXPORTS}
+)
+if(MACOSX)
+    target_link_libraries(${SHADERSLIB} "-undefined dynamic_lookup")
+endif()
+add_dependencies(${SHADERSLIB} ParseEntities)
+
+add_parser_and_scanner("Engine/Base/Parser" "Engine/Base/Scanner")
+add_parser_and_scanner("Engine/Ska/smcPars" "Engine/Ska/smcScan")
+
+if (USE_I386_NASM_ASM)
+    add_custom_command(
+        OUTPUT "SoundMixer386.o"
+        MAIN_DEPENDENCY "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Sound/SoundMixer386.asm"
+        COMMAND nasm
+        ARGS ${ASMFLAGS} -f ${ASMOBJFMT} -o SoundMixer386.o ${CMAKE_CURRENT_SOURCE_DIR}/Engine/Sound/SoundMixer386.asm
+    )
+    list(APPEND ADDITIONAL_ENGINE_SRCS SoundMixer386.o)
+endif()
+
+if(USE_SINGLE_THREAD)
+ set(SYNCHRO_SRCS
+    Engine/Base/NullSynchronization.cpp  # single threaded.
+ )
+elseif(N3DS)
+ # SAM3DS: devkitPro's 3DS libc has no pthread; SDL's n3ds backend supplies
+ # mutexes/threads over libctru, so use the engine's SDL synchronization.
+ set(SYNCHRO_SRCS
+    Engine/Base/SDL/SDLSynchronization.cpp
+ )
+else()
+ #!! TODO Win32/Linux case
+ set(SYNCHRO_SRCS
+    Engine/Base/Unix/UnixSynchronization.cpp  # multithreaded Unix.
+    #Engine/Base/SDL/SDLSynchronization.cpp
+    #Engine/Base/SDL/SDLThreadLocalStorage.cpp  # multithreaded Unix.
+ )
+    #Engine/Base/Registry.cpp  # Windows only.
+    #Engine/Base/StackDump.cpp  # Windows only.
+    #Engine/Base/Win32/Win32Synchronization.cpp # Windows only.
+endif()
+
+set(ZLIB_SRCS "")
+if(NOT USE_SYSTEM_ZLIB)
+    set(ZLIB_SRCS
+        Engine/zlib/inflate.c
+        Engine/zlib/adler32.c
+        Engine/zlib/infblock.c
+        Engine/zlib/inffast.c
+        Engine/zlib/inftrees.c
+        Engine/zlib/trees.c
+        Engine/zlib/compress.c
+        Engine/zlib/zutil.c
+        Engine/zlib/deflate.c
+        Engine/zlib/infcodes.c
+        Engine/zlib/infutil.c
+        Engine/zlib/uncompr.c)
+endif()
+
+set(ENGINE_SAFEMATH_SRCS
+    Engine/Brushes/Brush.cpp
+    Engine/Brushes/BrushPolygon.cpp
+    Engine/Brushes/BrushSector.cpp
+    Engine/Entities/Entity.cpp
+    Engine/Entities/EntityClass.cpp
+    Engine/Entities/EntityCollision.cpp
+    Engine/Entities/PlayerCharacter.cpp
+    Engine/Terrain/TerrainMisc.cpp
+    Engine/Terrain/TerrainRayCasting.cpp
+    Engine/World/WorldCSG.cpp
+    Engine/World/WorldRayCasting.cpp
+    Engine/World/WorldCollision.cpp
+    Engine/World/WorldCollisionGrid.cpp
+
+    Engine/Math/Projection_Simple_DOUBLE.cpp
+    Engine/Math/Geometry_DOUBLE.cpp
+)
+add_library(engine_safemath STATIC
+    ${ENGINE_SAFEMATH_SRCS}
+)
+target_compile_options(engine_safemath PRIVATE "-fno-unsafe-math-optimizations")
+if(PANDORA)
+    target_compile_options(engine_safemath PRIVATE "-mfpu=vfpv3")
+endif()
+add_dependencies(engine_safemath ParseEntities)
+
+if(STATIC_GAMELIBS)
+    set(ENGINE_DYNAMIC_LOADER Engine/Base/PSVita/FakeDynamicLoader.cpp)
+else()
+    set(ENGINE_DYNAMIC_LOADER Engine/Base/Unix/UnixDynamicLoader.cpp)
+endif()
+
+set(ENGINE_SRCS
+    ${ENGINE_ENTITIES_CPP}
+    Engine/Engine.cpp
+    Engine/Base/Anim.cpp
+    Engine/Base/CRC.cpp
+    Engine/Base/CRCTable.cpp
+    Engine/Base/Changeable.cpp
+    Engine/Base/Console.cpp
+    Engine/Base/Directory.cpp
+    Engine/Base/ErrorReporting.cpp
+    Engine/Base/FileName.cpp
+    Engine/Base/Input.cpp
+    Engine/Base/Lists.cpp
+    Engine/Base/Memory.cpp
+    Engine/Base/ParallelPreload.cpp
+    Engine/Base/Profiling.cpp
+    Engine/Base/ProgressHook.cpp
+    Engine/Base/Protection.cpp
+    Engine/Base/Relations.cpp
+    Engine/Base/ReplaceFile.cpp
+    Engine/Base/Serial.cpp
+    Engine/Base/Shell.cpp
+    Engine/Base/ShellTypes.cpp
+    Engine/Base/Statistics.cpp
+    Engine/Base/Stream.cpp
+    Engine/Base/Timer.cpp
+    Engine/Base/Translation.cpp
+    Engine/Base/Unzip.cpp
+    Engine/Base/Updateable.cpp
+    Engine/Base/CTString.cpp
+    Engine/Base/Scanner.cpp
+    Engine/Base/Parser.cpp
+    Engine/Base/Parser.h
+    Engine/Base/IFeel.cpp
+    Engine/Base/Unix/UnixFileSystem.cpp
+    ${ENGINE_DYNAMIC_LOADER}
+    Engine/Base/SDL/SDLTimer.cpp
+    Engine/Base/SDL/SDLInput.cpp
+    Engine/Base/SDL/SDLEvents.cpp
+    ${SYNCHRO_SRCS}
+    Engine/Brushes/BrushIO.cpp
+    Engine/Brushes/BrushShadows.cpp
+    Engine/Brushes/BrushTriangularize.cpp
+    Engine/Brushes/BrushArchive.cpp
+    Engine/Brushes/BrushImport.cpp
+    Engine/Brushes/BrushMip.cpp
+    Engine/Brushes/BrushExport.cpp
+    Engine/Entities/NearestPolygon.cpp
+    Engine/Entities/EntityProperties.cpp
+    Engine/Entities/FieldBSPTesting.cpp
+    Engine/Entities/EntityCopying.cpp
+    Engine/Entities/LastPositions.cpp
+    Engine/Math/Projection_Isometric.cpp
+    Engine/Math/Object3D.cpp
+    Engine/Math/Projection_Parallel.cpp
+    Engine/Math/Projection_Perspective.cpp
+    Engine/Math/Float.cpp
+    Engine/Math/Object3D_CSG.cpp
+    Engine/Math/Projection_Simple.cpp
+    Engine/Math/Functions.cpp
+    Engine/Math/ObjectSector.cpp
+    Engine/Math/Placement.cpp
+    Engine/Math/TextureMapping.cpp
+    Engine/Math/Geometry.cpp
+    Engine/Math/Projection.cpp
+    #Engine/Math/Object3D_IO.cpp  # Exploration 3D support.
+    #Engine/Models/EditModel.cpp
+    Engine/Models/Model.cpp
+    Engine/Models/RenderModel_View.cpp
+    Engine/Models/Normals.cpp
+    Engine/Models/VertexGetting.cpp
+    Engine/Models/RenderModel.cpp
+    Engine/Models/MipMaker.cpp
+    Engine/Models/ModelProfile.cpp
+    Engine/Models/RenderModel_Mask.cpp
+    Engine/Light/LayerMaker.cpp
+    Engine/Light/LayerMixer.cpp
+    Engine/Light/LightSource.cpp
+    Engine/Graphics/Adapter.cpp
+    Engine/Graphics/Raster.cpp
+    Engine/Graphics/GfxLibrary.cpp
+    Engine/Graphics/Benchmark.cpp
+    Engine/Graphics/GfxProfile.cpp
+    Engine/Graphics/Color.cpp
+    Engine/Graphics/ShadowMap.cpp
+    Engine/Graphics/DepthCheck.cpp
+    Engine/Graphics/Texture.cpp
+    Engine/Graphics/DisplayMode.cpp
+    Engine/Graphics/Gfx_OpenGL.cpp
+    Engine/Graphics/Gfx_OpenGL_Textures.cpp
+    Engine/Graphics/TextureEffects.cpp
+    Engine/Graphics/DrawPort.cpp
+    Engine/Graphics/Gfx_wrapper.cpp
+    Engine/Graphics/DrawPort_Particles.cpp
+    Engine/Graphics/Graphics.cpp
+    Engine/Graphics/ViewPort.cpp
+    Engine/Graphics/DrawPort_RenderScene.cpp
+    Engine/Graphics/ImageInfo.cpp
+    Engine/Graphics/Fog.cpp
+    Engine/Graphics/MultiMonitor.cpp
+    Engine/Graphics/Font.cpp
+    Engine/Graphics/Shader.cpp
+    Engine/Graphics/Stereo.cpp
+    Engine/Graphics/SDL/SDLOpenGL.cpp
+    Engine/Graphics/SDL/SDLAdapter.cpp
+    Engine/Network/ActionBuffer.cpp
+    Engine/Network/NetworkMessage.cpp
+    Engine/Network/Server.cpp
+    Engine/Network/Buffer.cpp
+    Engine/Network/NetworkProfile.cpp
+    Engine/Network/SessionState.cpp
+    Engine/Network/PlayerBuffer.cpp
+    Engine/Network/MessageDispatcher.cpp
+    Engine/Network/PlayerSource.cpp
+    Engine/Network/Compression.cpp
+    Engine/Network/Network.cpp
+    Engine/Network/PlayerTarget.cpp
+    Engine/Network/CPacket.cpp
+    Engine/Network/ClientInterface.cpp
+    Engine/Network/CommunicationInterface.cpp
+    Engine/Network/Diff.cpp
+    Engine/GameAgent/GameAgent.cpp
+    Engine/Terrain/ArrayHolder.cpp
+    Engine/Terrain/Terrain.cpp
+    Engine/Terrain/TerrainArchive.cpp
+    Engine/Terrain/TerrainEditing.cpp
+    Engine/Terrain/TerrainLayer.cpp
+    Engine/Terrain/TerrainRender.cpp
+    Engine/Terrain/TerrainTile.cpp
+    Engine/Rendering/Render.cpp
+    Engine/Rendering/RenderProfile.cpp
+    Engine/Rendering/SelectOnRender.cpp
+    Engine/Ska/AnimSet.cpp
+    Engine/Ska/RMRender.cpp
+    Engine/Ska/Skeleton.cpp
+    Engine/Ska/ModelInstance.cpp
+    Engine/Ska/StringTable.cpp
+    Engine/Ska/Mesh.cpp
+    Engine/Ska/RMRenderMask.cpp
+    Engine/Ska/smcPars.cpp
+    Engine/Ska/smcPars.h
+    Engine/Ska/smcScan.cpp
+    Engine/Sound/SoundDecoder.cpp
+    Engine/Sound/SoundObject.cpp
+    Engine/Sound/SoundLibrary.cpp
+    Engine/Sound/SoundProfile.cpp
+    Engine/Sound/SoundData.cpp
+    Engine/Sound/Wave.cpp
+    Engine/Sound/SoundMixer.cpp
+    Engine/Templates/Stock_CAnimData.cpp
+    Engine/Templates/Stock_CAnimSet.cpp
+    Engine/Templates/Stock_CEntityClass.cpp
+    Engine/Templates/Stock_CMesh.cpp
+    Engine/Templates/Stock_CModelData.cpp
+    Engine/Templates/Stock_CSkeleton.cpp
+    Engine/Templates/Stock_CSoundData.cpp
+    Engine/Templates/Stock_CTextureData.cpp
+    Engine/Templates/Stock_CShader.cpp
+    Engine/Templates/NameTable_CTFileName.cpp
+    Engine/Templates/NameTable_CTranslationPair.cpp
+    Engine/Templates/BSP.cpp
+    Engine/World/PhysicsProfile.cpp
+    Engine/World/World.cpp
+    Engine/World/WorldEditingProfile.cpp
+    Engine/World/WorldIO.cpp
+    ${ADDITIONAL_ENGINE_SRCS}
+    ${ZLIB_SRCS}
+)
+
+# SAM3DS Build 20 (patch 27): the executable's sources are compiled
+# once into the ssamobj OBJECT library so the combined build's prefix
+# rule can depend on the engine/executable objects (they define the
+# shared-symbol set E) before the final link. On other platforms this
+# is a transparent split: ssam is the same objects, linked the same way.
+add_library(ssamobj OBJECT
+    ${ENGINE_SRCS}
+    SeriousSam/LevelInfo.cpp
+    SeriousSam/CmdLine.cpp
+    SeriousSam/SeriousSam.cpp
+    SeriousSam/VarList.cpp
+    SeriousSam/Credits.cpp
+    SeriousSam/GLSettings.cpp
+    SeriousSam/LCDDrawing.cpp
+    SeriousSam/SplashScreen.cpp
+    SeriousSam/MainWindow.cpp
+    SeriousSam/Menu.cpp
+    SeriousSam/MenuGadgets.cpp
+    SeriousSam/MenuPrinting.cpp
+    SeriousSam/GameSelect3DS.cpp
+    SeriousSam/TouchKB3DS.cpp
+)
+if(N3DS)
+    # the executable side of the combined title is TFE-flavoured at
+    # compile time (StdH.h include switch, residual flavour tests);
+    # the runtime flavour flag in SeriousSam.cpp does the rest.
+    target_compile_definitions(ssamobj PRIVATE FIRST_ENCOUNTER=1)
+endif()
+add_executable(ssam $<TARGET_OBJECTS:ssamobj>)
+if(STATIC_GAMELIBS)
+  if(N3DS)
+    target_link_libraries(ssam -Wl,--whole-archive ${ENTITIESMPLIB} ${GAMEMPLIB} ${CMAKE_BINARY_DIR}/libsammp.a ${SHADERSLIB} -Wl,--no-whole-archive)
+  else()
+    target_link_libraries(ssam -Wl,--whole-archive ${ENTITIESMPLIB} ${GAMEMPLIB} ${SHADERSLIB} -Wl,--no-whole-archive)
+  endif()
+endif()
+if(STATIC_LIBVORBIS)
+    if(N3DS)
+        # SAM3DS: Tremor replaces the vorbisfile/vorbis pair, but its
+        # vorbisfile.c still consumes libogg (ogg_stream_*/ogg_sync_*/
+        # oggpack_*), which portlibs provides — so: vorbisidec + ogg.
+        target_link_libraries(ssam vorbisidec ogg)
+    else()
+        target_link_libraries(ssam vorbisfile vorbis ogg)
+    endif()
+endif()
+target_link_libraries(ssam engine_safemath)
+if(N3DS)
+    # SAM3DS (Phase 2): citro3d for the GAT_CTR renderer (libctru comes
+    # in via the 3dsx specs, citro3d does not).
+    target_link_libraries(ssam citro3d)
+    # SAM3DS (Build 5): route every libctru svcBreak through
+    # __wrap_svcBreak (BootMark3DS.cpp) so a libctru panic guard
+    # (GX queue full, GPUCMD, ...) names itself in build5.log before
+    # dying -- Builds 3/4 died mute this way (crash-analysis-build4).
+    # --wrap, not a strong override: libctru's svc.o is monolithic,
+    # so a duplicate svcBreak definition would fail the link.
+    target_link_libraries(ssam -Wl,--wrap=svcBreak)
+endif()
+add_dependencies(ssam ParseEntities)
+add_dependencies(ssamobj ParseEntities)
+# Make symbols in the main executable available to dynamic objects
+set_target_properties(ssam PROPERTIES ENABLE_EXPORTS ON)
+
+# !!! FIXME: this is an option because you have to recompile the entire engine twice.
+# !!! FIXME:  If we can put the engine in a static library and not lose symbols,
+# !!! FIXME:  that's a better plan and we can remove the toggle here.
+option(BUILD_DEDICATED_SERVER "Compile the dedicated server, too" FALSE)
+if(BUILD_DEDICATED_SERVER)
+    add_executable(SeriousSamDedicated ${ENGINE_SRCS} DedicatedServer/DedicatedServer.cpp)
+    target_link_libraries(SeriousSamDedicated engine_safemath)
+    add_dependencies(SeriousSamDedicated ParseEntities)
+    # Make symbols in the main executable available to dynamic objects
+    set_target_properties(SeriousSamDedicated PROPERTIES ENABLE_EXPORTS ON)
+endif()
+
+if(MACOSX)
+    target_link_libraries(ssam ${ZLIB_LIBRARIES})
+    if(USE_SYSTEM_SDL2) # use sdl2 framework on system
+      target_link_libraries(ssam ${SDL2_LIBRARY})
+    else() # use local libsdl2
+	  find_library(COCOA_FRAMEWORK Cocoa)
+      target_link_libraries(ssam "${COCOA_FRAMEWORK}")
+      target_link_libraries(ssam "${CMAKE_CURRENT_SOURCE_DIR}/lib/macosx/libSDL2-2.0.0.dylib")
+    endif()
+    
+    if(BUILD_DEDICATED_SERVER)
+		target_link_libraries(SeriousSamDedicated ${ZLIB_LIBRARIES})
+		if(USE_SYSTEM_SDL2)
+			target_link_libraries(SeriousSamDedicated ${SDL2_LIBRARY})
+		else()
+			target_link_libraries(SeriousSamDedicated "${COCOA_FRAMEWORK}")
+			target_link_libraries(SeriousSamDedicated "${CMAKE_CURRENT_SOURCE_DIR}/lib/macosx/libSDL2-2.0.0.dylib")
+		endif()
+    endif()
+endif()
+
+if(LINUX)
+    set_target_properties(ssam PROPERTIES LINK_FLAGS "-Wl,-rpath,$ORIGIN")
+    target_link_libraries(ssam "m")
+    target_link_libraries(ssam "dl")
+    target_link_libraries(ssam "pthread")
+    target_link_libraries(ssam ${SDL2_LIBRARY})
+    target_link_libraries(ssam ${ZLIB_LIBRARIES})
+    if(PANDORA)
+    	target_link_libraries(ssam "rt")
+    endif()
+    if(BUILD_DEDICATED_SERVER)
+        set_target_properties(SeriousSamDedicated PROPERTIES LINK_FLAGS "-Wl,-rpath,$ORIGIN")
+        target_link_libraries(SeriousSamDedicated "m")
+        target_link_libraries(SeriousSamDedicated "dl")
+        target_link_libraries(SeriousSamDedicated "pthread")
+	target_link_libraries(SeriousSamDedicated ${SDL2_LIBRARY})
+        target_link_libraries(SeriousSamDedicated ${ZLIB_LIBRARIES})
+    endif()
+endif()
+
+if(FREEBSD)
+    set_target_properties(ssam PROPERTIES LINK_FLAGS "-Wl,-rpath,$ORIGIN")
+    target_link_libraries(ssam "m")
+    target_link_libraries(ssam "pthread")
+    target_link_libraries(ssam ${SDL2_LIBRARY})
+    target_link_libraries(ssam ${ZLIB_LIBRARIES})
+    if(BUILD_DEDICATED_SERVER)
+        set_target_properties(SeriousSamDedicated PROPERTIES LINK_FLAGS "-Wl,-rpath,$ORIGIN")
+        target_link_libraries(SeriousSamDedicated "m")
+        target_link_libraries(SeriousSamDedicated "pthread")
+        target_link_libraries(SeriousSamDedicated ${SDL2_LIBRARY})
+        target_link_libraries(SeriousSamDedicated ${ZLIB_LIBRARIES})
+    endif()
+endif()
+
+if(VITA)
+    target_link_libraries(ssam
+        -Wl,-no-enum-size-warning
+        -lSDL2
+        -lz
+        -lvitaGL
+        -lvitashark
+        -lSceShaccCgExt
+        -lmathneon
+        -lm
+        -Wl,--whole-archive -lpthread -Wl,--no-whole-archive
+        -ltaihen_stub
+        -lSceShaccCg_stub
+        -lSceIme_stub
+        -lSceGxm_stub
+        -lSceDisplay_stub
+        -lSceKernelDmacMgr_stub
+        -lSceCtrl_stub
+        -lSceAppMgr_stub
+        -lSceAppUtil_stub
+        -lSceAudio_stub
+        -lSceAudioIn_stub
+        -lSceSysmodule_stub
+        -lSceIofilemgr_stub
+        -lSceCommonDialog_stub
+        -lSceTouch_stub
+        -lSceHid_stub
+        -lSceMotion_stub
+        -lScePower_stub
+    )
+endif()
+
+if(N3DS)
+    # SAM3DS: link the New 3DS executable. SDL2 is our own ARM11 build of
+    # upstream SDL2 (n3ds backend); SAM3DS_SDL2_PREFIX points at its install
+    # tree (lib/libSDL2.a, include/SDL2). Its headers must win over the
+    # bundled External/SDL2 headers, hence BEFORE.
+    set(SAM3DS_SDL2_PREFIX "${CMAKE_SOURCE_DIR}/../../../tools/SDL2-3ds-install"
+        CACHE PATH "Install prefix of the ARM11 SDL2 build for 3DS")
+    include_directories(BEFORE "${SAM3DS_SDL2_PREFIX}/include/SDL2")
+    # SAM3DS: libctru ships the BSD-socket compatibility headers the
+    # PLATFORM_UNIX network code includes (<netdb.h>, <sys/socket.h>,
+    # <netinet/in.h>, <arpa/inet.h>), but nothing put its include dir on
+    # the compile line (3dsx.specs only affects the link). DEVKITPRO is
+    # set by the toolchain file.
+    include_directories("${DEVKITPRO}/libctru/include")
+    # SAM3DS: the toolchain adds no -L paths and 3dsx.specs does not add
+    # any either, so -lctru/-lz/-lvorbisidec were unfindable at link time.
+    target_link_directories(ssam PRIVATE
+        "${DEVKITPRO}/libctru/lib"
+        "${DEVKITPRO}/portlibs/3ds/lib"
+    )
+    set_target_properties(ssam PROPERTIES LINK_FLAGS "-specs=3dsx.specs")
+    target_link_libraries(ssam
+        # SAM3DS: libSDL2main.a provides the n3ds main() shim that calls
+        # SDL_main; without it the link dies on undefined `main`.
+        "${SAM3DS_SDL2_PREFIX}/lib/libSDL2main.a"
+        "${SAM3DS_SDL2_PREFIX}/lib/libSDL2.a"
+        "z"
+        "ctru"
+        "m"
+    )
+endif()
+
+if(N3DS)
+    # SAM3DS Build 20 (patch 27): the symbol-prefix step as a build
+    # rule. libsammp.a = the two MP archives partial-linked, with every
+    # symbol the shared code does NOT define renamed to SAMMP_<name>
+    # (P = M - E; E harvested from the ssamobj objects + Shaders +
+    # engine_safemath). The 17 weak/vague-linkage engine-class symbols
+    # in M-intersect-E stay unprefixed by design (combined-design.md
+    # section 1). The script re-runs whenever any input changes.
+    get_filename_component(SAM3DS_BINUTILS_DIR "${CMAKE_C_COMPILER}" DIRECTORY)
+    add_custom_command(
+        OUTPUT "${CMAKE_BINARY_DIR}/libsammp.a"
+        COMMAND "${CMAKE_SOURCE_DIR}/cmake/sam3ds-prefix-combined.sh"
+            "${SAM3DS_BINUTILS_DIR}"
+            "${CMAKE_BINARY_DIR}/CMakeFiles/ssamobj.dir"
+            "$<TARGET_FILE:${SHADERSLIB}>"
+            "$<TARGET_FILE:engine_safemath>"
+            "$<TARGET_FILE:EntitiesMP>"
+            "$<TARGET_FILE:GameMP>"
+            "${CMAKE_BINARY_DIR}/libsammp.a"
+        DEPENDS EntitiesMP GameMP ${SHADERSLIB} engine_safemath ssamobj
+        COMMENT "SAM3DS: prefixing MP library set into libsammp.a"
+        VERBATIM
+    )
+    add_custom_target(sammp_gen DEPENDS "${CMAKE_BINARY_DIR}/libsammp.a")
+    add_dependencies(ssam sammp_gen)
+
+    # SAM3DS B24 (patch 31, class 77): the shipped ELF must not carry
+    # weak-undefined SAMMP_ destructor symbols (the COMDAT group
+    # signature defect). Checked on every link, so the class cannot
+    # silently return.
+    add_custom_command(TARGET ssam POST_BUILD
+        COMMAND python3 "${CMAKE_SOURCE_DIR}/cmake/sam3ds-check-dtors.py"
+            "${SAM3DS_BINUTILS_DIR}" "$<TARGET_FILE:ssam>"
+        COMMENT "SAM3DS: class-77 destructor check"
+        VERBATIM)
+
+    # SAM3DS B21 (patch 26, class 10): the netcode TUs whose packet
+    # fields sit at unaligned residues are compiled with unaligned
+    # access synthesis OFF. The patch's memcpy staging alone is not
+    # enough: at -O2 GCC inlines the fixed-size memcpys straight
+    # back into unaligned word loads (proven in the first B20 ELF's
+    # WriteToPacketRaw disassembly). With this flag the staging
+    # lowers to byte accesses, and no other access in these files
+    # can be synthesized unaligned either. Wire format unchanged.
+    set_source_files_properties(
+        Engine/Network/CPacket.cpp
+        Engine/Network/Packet.cpp
+        Engine/Network/ClientInterface.cpp
+        Engine/Network/Diff.cpp
+        PROPERTIES COMPILE_OPTIONS "-mno-unaligned-access")
+endif()
+
+if(TFE)
+    if(NOT VITA)
+        set_target_properties(ssam PROPERTIES OUTPUT_NAME "ssam-tfe")
+    endif()
+endif()
+
+# RAKE! Install Section.
+if(DEBUG) # RAKE! Will this work with TFE?
+    install(TARGETS ssam ${SHADERSLIB} ${GAMEMPLIB} ${ENTITIESMPLIB}
+            RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/Bin"
+            LIBRARY DESTINATION "${CMAKE_INSTALL_PREFIX}/Bin/Debug"
+            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    if(BUILD_DEDICATED_SERVER)
+        install(TARGETS SeriousSamDedicated
+                RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX}/Bin
+                PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    endif()
+else()
+    install(TARGETS ssam ${SHADERSLIB} ${GAMEMPLIB} ${ENTITIESMPLIB}
+            RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/Bin"
+            LIBRARY DESTINATION "${CMAKE_INSTALL_PREFIX}/Bin"
+            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    if(BUILD_DEDICATED_SERVER)
+        install(TARGETS SeriousSamDedicated
+                RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/Bin"
+                PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    endif()
+endif()
+
+# RAKE! If CMAKE_INSTALL_PREFIX was set during config then its not a local install
+# and SE1_10.gro needs to be installed to Games root dir.
+if(NOT LOCAL_INSTALL)
+    install(FILES ${CMAKE_SOURCE_DIR}/../SE1_10.gro
+            DESTINATION ${CMAKE_INSTALL_PREFIX}
+            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endif()
+
+if(VITA)
+    include("${VITASDK}/share/vita.cmake" REQUIRED)
+    set(VITA_VERSION  "01.00")
+    set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE2=12")
+    if(TFE)
+        set(VITA_APP_NAME "Serious Sam: The First Encounter")
+        set(VITA_TITLEID  "SSAM10001")
+        set(VITA_DST "ssam-tfe")
+    else()
+        set(VITA_APP_NAME "Serious Sam: The Second Encounter")
+        set(VITA_TITLEID  "SSAM10002")
+        set(VITA_DST "ssam-tse")
+    endif()
+    vita_create_self(eboot.bin ssam)
+    vita_create_vpk(${VITA_DST}.vpk ${VITA_TITLEID} eboot.bin
+        VERSION ${VITA_VERSION}
+        NAME ${VITA_APP_NAME}
+        FILE ${CMAKE_SOURCE_DIR}/../PSVita/${VITA_DST}/sce_sys sce_sys
+    )
+endif()
+
+# end of CMakeLists.txt ...
