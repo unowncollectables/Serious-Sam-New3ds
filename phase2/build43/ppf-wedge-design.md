@@ -76,6 +76,10 @@ The guard (`Sam3DSWitnessWaitFrameClosed` then the transfer) is check-then-act, 
 **Falsifier M1:** the gate's MEM line shows linear ≈ 75 MB (same as the CIA should). The memory-mode explanation is then dead, and the failures are real exhaustion or fragmentation that will also hit hardware.
 **If M1 does not fire** (gate linear ≈ 32 MB): the gate should boot the CIA's memory mode, not the bare .3dsx, before any world verdict. Separately, the hardware run's MEM and MEMFAIL lines tell whether the CIA has headroom.
 
+## 6e. Item 5: witness linear buffers are allocated on the main thread
+
+libctru's linear allocator (`source/allocator/linear.cpp`: one static `MemPool`, **no lock**) is not thread-safe. The shot thread allocated its staging buffers lazily on its first capture (`Sam3DSWitnessShotEnsureBuffers`, `Sam3DSWitnessProbeStageEnsure`, the video pair). That capture is the gfx-init colour probe, which runs **while the main thread's TSFIX reload is calling `C3D_TexInit` → `linearMemAlign` on the same pool**. Two threads mutating one unlocked free-list can corrupt it silently, causing later allocation failures or overlapping blocks. **Change:** `Sam3DSWitnessInit` (main thread, before either witness thread is created) now performs all of those allocations, so the lazy paths only ever see non-NULL pointers. Cost: ~0.4 MB of linear, allocated up front instead of later.
+
 ## 7. Knowledge-spend
 
 **Spends:** B42 HEAL receipts (stuck-entry type and args), vblank counters as event-thread liveness, B35 arm-B zero result, patch 43's removal ruling, B36's never-ran record.

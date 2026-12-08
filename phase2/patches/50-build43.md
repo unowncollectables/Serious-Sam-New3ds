@@ -9,4 +9,6 @@ Delta vs build42 (2 source files): (1) the `Sam3DSColourKnownAnswer()` call is r
 (3) The sampler-thread park-probe kick is disabled (`if( FALSE && ...)`): another cross-thread GX submitter that cannot pay a lost count anyway.
 (4) Memory receipt: `SAM3DS B43 MEM` at gfx-init (heap/linear sizes, linear and VRAM free) and `SAM3DS B43 MEMFAIL` on the first 4 `C3D_TexInit` failures (`Gfx_wrapper_CTR.cpp`, carried from build40 with only that edit). It tests whether the gate's flat world is the .3dsx running with a ~32 MB linear heap versus ~75 MB under the CIA.
 
+(5) All witness linear buffers (shot stage, probe stage, video pair) are allocated in `Sam3DSWitnessInit` on the main thread, before the witness threads exist. libctru's linear allocator has no lock, and the shot thread used to allocate concurrently with the TSFIX `C3D_TexInit` burst.
+
 Compile check: `Gfx_CTR.cpp` and `Gfx_wrapper.cpp` (which includes `Gfx_wrapper_CTR.cpp`) compile to ARM11 objects with arm-none-eabi-g++ 13.2 and current libctru/citro3d headers, on the fgs psvita tree + `fgs-working-tree.patch` + phase2 overlays. Two declarations from headers not in the repo snapshot were shimmed for the check only (`CTR_VisChkProbe`, `CTR_SamplerChkMenuWindow`). Not linked; devkitARM itself is not reachable from the cloud environment.

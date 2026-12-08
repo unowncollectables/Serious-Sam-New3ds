@@ -3557,6 +3557,22 @@ void Sam3DSWitnessInit(void)
   // SAM3DS B32: the emit lock exists before the sampler does --
   // see the lock's comment at Sam3DSWitnessEmit.
   LightLock_Init( &Sam3DS_lockWitnessEmit);
+#if SAM3DS_WITNESS_NET && SAM3DS_WITNESS_SHOT
+  /* SAM3DS B43 (patch 50, item 5): libctru's linear allocator
+   * (allocator/linear.cpp: one static MemPool, NO lock) is not
+   * thread-safe. The shot thread used to linearAlloc its staging
+   * lazily at gfx-init -- concurrently with the main thread's
+   * TSFIX reload, whose C3D_TexInit calls linearMemAlign on the
+   * same pool. Allocate every witness linear buffer HERE, on the
+   * main thread, before either witness thread exists; the lazy
+   * ensure paths then only ever see non-NULL pointers. */
+  Sam3DSWitnessShotEnsureBuffers();
+  Sam3DSWitnessProbeStageEnsure();
+  if( Sam3DS_pVidBase==NULL) {
+    Sam3DS_pVidBase = (u16*)linearAlloc( 200*120*sizeof(u16));
+    Sam3DS_pVidLast = (u16*)linearAlloc( 200*120*sizeof(u16));
+  }
+#endif
   INDEX iCore = 0;
   if( Sam3DSParCoreGranted(2)) iCore = 2;
   else if( Sam3DSParCoreGranted(1)) iCore = 1;
