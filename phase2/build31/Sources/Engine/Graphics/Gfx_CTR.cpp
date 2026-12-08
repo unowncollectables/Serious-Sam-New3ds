@@ -1,0 +1,2030 @@
+/* Copyright (c) 2002-2012 Croteam Ltd. All rights reserved. */
+/*
+ * Gfx_CTR.cpp -- Serious Sam New 3DS (PLATFORM_3DS), Phase 2.
+ *
+ * Driver glue for the citro3d GFX backend (GAT_CTR): citro3d init/fini,
+ * the top-screen render target, frame begin/end, hardware clears, and
+ * the CGfxLibrary driver entry points (InitDriver_CTR / EndDriver_CTR /
+ * SetCurrentViewport_CTR), mirroring the roles of Gfx_OpenGL.cpp +
+ * SDL/SDLOpenGL.cpp for the OGL backend. The wrapper function pointers
+ * themselves live in Gfx_wrapper_CTR.cpp.
+ *
+ * Init is DEFERRED to the first SetCurrentViewport via the engine's own
+ * GLF_INITONNEXTWINDOW mechanism, exactly like OpenGL: StartDisplayMode
+ * only records GAT_CTR; the first viewport lock brings citro3d up. If
+ * citro3d init fails there, the viewport lock fails cleanly and the
+ * game's recovery path can still fall back to GAT_NONE (invisible but
+ * alive -- the Build 2 behaviour) instead of dying.
+ */
+#include <Engine/Engine.h>
+
+#ifdef PLATFORM_3DS
+
+#include <Engine/Graphics/Gfx_CTR.h>
+#include <Engine/Graphics/TexPrep_CTR.h>   // SAM3DS B29 (patch 36): PREP receipts
+#include <Engine/Graphics/Witness_CTR.h>   // SAM3DS B31 (patch 38): the flood witness
+#include <Engine/Base/Sam3DSBuild.h>       // SAM3DS B31: SAM3DS_BUILD_LOGNAME / SAM3DS_STR for the witness
+#include <Engine/Base/ParallelPreload.h>   // SAM3DS B31: Sam3DSParCoreGranted (witness thread core)
+#if SAM3DS_WITNESS && SAM3DS_WITNESS_NET
+  // SAM3DS B31: the witness's live UDP channel -- the port's first
+  // socInit (registry class 47), logging only. POSIX socket headers
+  // come from newlib; socInit/socExit come via <3ds.h> (Gfx_CTR.h).
+  #include <sys/socket.h>
+  #include <netinet/in.h>
+  #include <arpa/inet.h>
+  #include <fcntl.h>
+  #include <errno.h>
+  #include <unistd.h>   // close()
+  #include <malloc.h>   // memalign for the soc:U context buffer
+#endif
+#include <Engine/Graphics/sam_vshader_data.h>
+
+// wrapper-state globals owned by Gfx_wrapper.cpp (mirrors the externs
+// used by Gfx_OpenGL.cpp's InitContext_OGL)
+extern BOOL  GFX_bDithering, GFX_bBlending, GFX_bDepthTest;
+extern BOOL  GFX_bAlphaTest, GFX_bClipPlane, GFX_bFrontFace, GFX_bDepthWrite;
+extern BOOL  GFX_bColorArray, GFX_bTruform, GFX_bClipping, GFX_bViewMatrix;
+extern INDEX GFX_eCullFace, GFX_eDepthFunc, GFX_eBlendSrc, GFX_eBlendDst;
+extern FLOAT GFX_fMinDepthRange, GFX_fMaxDepthRange;
+extern BOOL  GFX_abTexture[GFX_MAXTEXUNITS];
+extern INDEX GFX_iTexModulation[GFX_MAXTEXUNITS];
+extern INDEX GFX_iActiveTexUnit;
+extern FLOAT GFX_fLastL, GFX_fLastR, GFX_fLastT, GFX_fLastB, GFX_fLastN, GFX_fLastF;
+
+/* ---- shared backend state ------------------------------------------- */
+C3D_RenderTarget *CTR_pTarget    = NULL;
+C3D_RenderTarget *CTR_pTargetBottom = NULL;   // Build 19 lane BAR
+CTR_LoadCounts    CTR_gLoadCounts = { -1.0f, -1, 0, FALSE, 0, "" };
+shaderProgram_s   CTR_ShaderProg;
+DVLB_s           *CTR_pDvlb      = NULL;
+int               CTR_iLocMVP    = -1;
+int               CTR_iLocTexMtx = -1;
+BOOL              CTR_bC3DInit   = FALSE;
+BOOL              CTR_bInFrame   = FALSE;
+BOOL              CTR_bOwnsGfx   = FALSE;
+BOOL              CTR_bFirstFrame = TRUE;   // patch 10/F2 gate
+
+// transfer flags: match the gfxInitDefault() framebuffer (RGBA8).
+#define CTR_DISPLAY_TRANSFER_FLAGS \
+  (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
+   GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8) | \
+   GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
+
+/* ---- frame management ------------------------------------------------ */
+/* Build 7 note (patch 13, crash-analysis-build6.md): the Build 6 log
+ * showed exactly 2 stale-ends per endframe, and the marker
+ * choreography pinned them inside DoMenu: DoMenu unlocks the main
+ * drawport and locks its own (same raster), then unlocks and relocks
+ * the main one -- two extra raster 0->1 locks per engine frame, each
+ * reaching CTR_BeginFrame via SetCurrentViewport. The engine's lock
+ * model is refcounted and free (GL has no frame concept); treating
+ * every lock as "begin a new frame" split each engine frame into
+ * THREE citro3d frames (green fill / menu / mode-info text), each
+ * presented separately -- Nate's fast green flicker. CTR_BeginFrame
+ * is now IDEMPOTENT within an engine frame: a re-begin while a frame
+ * is open only re-asserts the draw target and returns. The frame is
+ * ended by SwapBuffers -> CTR_EndFrame, exactly like GL. The Build 5
+ * GX budget below remains the queue safety net (an abandoned frame
+ * can no longer fill the queue: submissions are capped per open
+ * frame and force-cycled), and svcBreak death capture is unchanged.
+ *
+ * Build 6 note (patch 12, crash-analysis-build5.md): the pairing
+ * failure behind Builds 3-5 was upstream of this file -- the main
+ * window was never reopened for GAT_CTR, so the canvas viewport's
+ * vp_hWnd was NULL and CViewPort::SwapBuffers() returned before
+ * CTR_EndFrame could ever run. That is fixed at the source
+ * (TryToSetDisplayMode). The Build 5 discipline below stays as a
+ * safety net: with pairing healthy, the stale-end and budget paths
+ * should never fire, and a "SAM3DS B6 stale-frame" line in a future
+ * log is itself the next diagnosis. */
+/* Build 5 frame discipline (crash-analysis-build4.md): Builds 3 AND 4
+ * both died in libctru's gxCmdQueueAdd full-queue svcBreak guard. The
+ * GX queue's entry counter (max 32) is reset ONLY by C3D_FrameBegin,
+ * so the backend now enforces the invariant itself instead of trusting
+ * engine call pairing:
+ *  - CTR_BeginFrame is self-healing: a stale open frame is ended
+ *    first, so the queue-clearing FrameBegin provably runs.
+ *  - A submission budget force-cycles the frame long before 32 if
+ *    submissions accumulate inside one open frame for any reason.
+ *  - Markers/heartbeat make pairing observable in build6.log.        */
+static INDEX CTR_ctGxSinceBegin = 0;   // our GX submissions since last begin
+static INDEX CTR_ctFramesEnded  = 0;   // lifetime CTR_EndFrame count
+/* SAM3DS B25 (patch 32): ENGINE endframes only -- incremented solely
+ * in CTR_EndFrame (the SwapBuffers path). The GX-budget force-cycle
+ * below also increments CTR_ctFramesEnded (it does end a citro3d
+ * frame), which in B24 let budget resets masquerade as frame
+ * completion to the watchdog: during the class-78 flood the budget
+ * path kept the counter moving while no engine frame ever completed.
+ * The B25 watchdog watches THIS counter; the budget path never
+ * touches it. */
+static INDEX CTR_ctEngineFramesEnded = 0;
+#define CTR_GX_BUDGET 20               // healthy frame ~4; the guard is 32
+
+/* SAM3DS B24 (patch 31, class 78): live GX queue depth. gxCmdQueue_s
+ * (3ds/gpu/gx.h): entries ptr @+0, maxEntries u16 @+4, numEntries
+ * u16 @+6. The citro3d context's queue is the FIRST member of
+ * __C3D_Context -- measured on the shipped B23 ELF: C3D_FrameBegin
+ * loads its queue pointer from a literal equal to __C3D_Context's
+ * own address, i.e. offset 0. Read directly; a NULL entries pointer
+ * (context not up yet) reads as -1/-1. Build 23's flood died when
+ * this queue filled against a wedged GPU and gxCmdQueueAdd's
+ * queue-full guard broke the process -- the depth is the gauge
+ * that would have named the wedge while it was still recoverable
+ * information. */
+extern gxCmdQueue_s __C3D_Context;
+static void CTR_GxQueueDepth( int *piNum, int *piMax)
+{
+  if( __C3D_Context.entries==NULL) { *piNum = -1; *piMax = -1; return; }
+  *piNum = (int)__C3D_Context.numEntries;
+  *piMax = (int)__C3D_Context.maxEntries;
+}
+
+void CTR_GxSubmit( INDEX ctSubmissions)
+{
+  CTR_ctGxSinceBegin += ctSubmissions;
+}
+
+/* Build 18 (patch 24, crash-analysis-build17.md): per-draw booking.
+ * The Build 5 budget counted GX queue submissions, but
+ * ctr_DrawElements never booked one -- a frame of several hundred
+ * world draws raised gxsub by ~4 while appending ~100 command words
+ * per draw to the 65,536-word citro3d command buffer, until
+ * GPUCMD_AddInternal's guard (libctru gpu.c:28) panicked with the
+ * buffer within 2 words of full. The draw count and the command
+ * buffer's own offset are now first-class gauges: booked here,
+ * enforced in CTR_GxBudgetCheck below, printed in the heartbeat. */
+static INDEX CTR_ctDrawsTotal  = 0;   // lifetime ctr_DrawElements calls
+static INDEX CTR_ctCmdSplits   = 0;   // lifetime C3D_FrameSplit releases
+// command-buffer fill snapshotted at CTR_EndFrame entry: C3D_FrameEnd
+// clears the gpuCmdBuf* globals (GPUCMD_SetBuffer(NULL,0,0)), so the
+// heartbeat -- printed after FrameEnd -- must read this snapshot of
+// the frame that just ended, not the live (already zeroed) globals.
+static u32   CTR_ulCmdBufAtEnd = 0;
+static u32   CTR_ulCmdBufSizeAtEnd = 0;
+
+void CTR_GxBookDraw(void)
+{
+  CTR_ctDrawsTotal++;
+}
+
+// internal: open a citro3d frame on the top target. On success the GX
+// queue has been waited on and cleared by C3D_FrameBegin, and our
+// submission counter restarts. bClear=FALSE skips the repaint clear
+// (budget force-cycles must not erase the frame in progress).
+static BOOL CTR_OpenFrameFlags( BOOL bClear, u8 uFlags)
+{
+  if( !C3D_FrameBegin( uFlags)) {
+    // Build 19: the NONBLOCK recovery variant gets no retry -- a
+    // FALSE there means "GPU busy", and retrying with SYNCDRAW
+    // would re-enter the unbounded vblank wait the recovery exists
+    // to escape. The frame stays closed; the next CTR_BeginFrame()
+    // (engine viewport lock) re-opens it normally.
+    if( uFlags & C3D_FRAME_NONBLOCK) return FALSE;
+    // Build 4 step-0 fix (dump 21 symbolication, crash-analysis-build3
+    // addendum): Build 3 died in gxCmdQueueAdd's full-queue svcBreak
+    // guard because the GX queue (32 entries) is only cleared inside
+    // C3D_FrameBegin -- and this function used to DISCARD its return
+    // value. If citro3d still believes a frame is open it returns
+    // FALSE, our CTR_bInFrame desyncs from citro3d's inFrame, the
+    // queue never clears, and submissions accumulate until the guard
+    // fires. Recover explicitly: force-end citro3d's frame and retry
+    // once; only claim a frame when citro3d agrees there is one.
+    CPrintF( TRANS("SAM3DS B21 beginframe-false: recovering via FrameEnd+retry\n"));
+    C3D_FrameEnd( 0);
+    if( !C3D_FrameBegin( C3D_FRAME_SYNCDRAW)) {
+      CPrintF( TRANS("SAM3DS B21 beginframe-false: retry failed, frame not opened\n"));
+      return FALSE;
+    }
+  }
+  C3D_FrameDrawOn( CTR_pTarget);
+  CTR_bInFrame = TRUE;
+  Sam3DSWitnessStamp( SAM3DS_WP_BEGINFRAME);   // SAM3DS B31: witness
+  CTR_ctGxSinceBegin = 0;
+  // the previous frame's staged vertex data is submitted by now
+  CTR_ResetStaging();
+  if( bClear) {
+    // The engine expects a fresh buffer each frame (it repaints what
+    // it needs); clear to black + far depth. HW depth is inverted vs
+    // GL: far == 0 (see renderer-design.md).
+    C3D_RenderTargetClear( CTR_pTarget, C3D_CLEAR_ALL, 0x000000FFUL, 0);
+    CTR_GxSubmit( 1);
+  }
+  return TRUE;
+}
+
+static BOOL CTR_OpenFrame( BOOL bClear)
+{
+  return CTR_OpenFrameFlags( bClear, C3D_FRAME_SYNCDRAW);
+}
+
+/* Build 19 (convergence): NONBLOCK re-open for the ring-sync timeout
+ * recovery ONLY (see Gfx_CTR.h). bClear=TRUE mirrors the old recovery
+ * behaviour (CTR_BeginFrame's repaint clear). */
+BOOL CTR_ReopenFrameNonBlock(void)
+{
+  if( !CTR_bC3DInit) return FALSE;
+  if( CTR_bInFrame) return TRUE;
+  if( CTR_OpenFrameFlags( TRUE, C3D_FRAME_NONBLOCK)) return TRUE;
+  CPrintF( TRANS("SAM3DS B21 RINGSYNC recovery: NONBLOCK begin failed -- frame left closed, next BeginFrame re-opens\n"));
+  return FALSE;
+}
+
+static INDEX CTR_ctRebegins = 0;   // patch 13: re-begins absorbed by an open frame
+
+void CTR_BeginFrame(void)
+{
+  if( !CTR_bC3DInit) return;
+  if( CTR_bInFrame) {
+    // Patch 13 (crash-analysis-build6.md): a re-begin while a frame is
+    // open is NOT an abandoned frame -- it is the engine's refcounted
+    // raster locking (DoMenu unlocks/relocks the same raster twice per
+    // frame, each 0->1 lock lands here via SetCurrentViewport). GL has
+    // no frame to break; the correct CTR semantics are to keep drawing
+    // into the open frame. Re-assert the draw target (cheap, and keeps
+    // us correct if a future caller changes targets) and return. The
+    // Build 5 stale-end that used to live here presented the partial
+    // frame immediately, splitting every engine frame into three
+    // presents -- the Build 6 green flicker. Genuinely abandoned
+    // frames are still bounded by the GX budget force-cycle below.
+    CTR_ctRebegins++;
+    C3D_FrameDrawOn( CTR_pTarget);
+    return;
+  }
+  CTR_OpenFrame( TRUE);
+  // Build 19 lane BAR, boot phase: the progress hook only covers level
+  // loads; the boot stretch (archives mount) has no hook and no honest
+  // fraction available at this seam. On the FIRST frame only, draw the
+  // bottom bar label-only with an EMPTY bar ("archives" is the stage
+  // in progress when gfx init completes). A real boot fraction needs
+  // the group-file loop count in engine startup code -- convergence
+  // item, see lane-bar-notes.md. CTR_bFirstFrame clears at the first
+  // CTR_EndFrame, and BeginFrame is idempotent while a frame is open,
+  // so this fires exactly once.
+  // Build 19 lane BAR drew a label-only "archives" panel here on
+  // the first frame. Build 21 (patch 28) removes it: by the time
+  // any frame can open, the archives mounted long ago, so the
+  // label was stale the moment it appeared. The select -> game
+  // stretch is covered truthfully by the CTR_DrawBottomTransition
+  // checkpoints (selector exit, SE_InitEngine, SeriousSam init),
+  // each drawn at the moment its stage actually starts.
+}
+
+// Build 5 budget enforcement: called at the entry of every backend
+// choke point that is about to submit GX work. If submissions since
+// the last begin have reached the budget, force-cycle the frame
+// (present what's drawn, open a fresh one WITHOUT the repaint clear)
+// so the count restarts far below libctru's 32-entry panic guard.
+/* SAM3DS B24 (patch 31, class 78): frame-completion watchdog.
+ * B23's TFE flood: after the skip-drain at the camera-watch ->
+ * gameplay transition, draws kept being submitted but no frame
+ * completed again -- three RINGSYNC rewinds staged >=52 MB, zero
+ * endframes, and the process died only when the GX queue filled.
+ * The log named neither what the frame was waiting on nor how deep
+ * the queue ran. This watchdog watches from the one place that
+ * provably keeps running during such a flood (the budget check at
+ * every draw/upload choke point).
+ * SAM3DS B25 (patch 32): the B24 watchdog watched CTR_ctFramesEnded,
+ * which the budget force-cycle also increments -- during B24's
+ * terminal floods the budget resets kept that counter moving while
+ * no ENGINE frame completed, and the one-shot latch logged no
+ * episode close, so the terminal flood was never narrated (verdict
+ * build24 section 3). The B25 watchdog watches the engine-only
+ * counter, logs episode OPEN (full machine state + the frame-event
+ * ring dump) and episode CLOSE, and carries the last stall in the
+ * heartbeat. */
+extern void Sam3DSWatchdogDescribe( char *pszBuf, int ctBuf);
+/* SAM3DS B26 (patch 33): the describe hook was split in two (see
+ * SeriousSam.cpp): Sam3DSWatchdogDescribe now carries only the
+ * frontend predicate set, and this second hook carries the
+ * computer/console states + the PAA trail, so the OPEN payload
+ * prints as several short lines instead of one ~500-char line --
+ * both B25 OPENs lost everything past ~305 chars to the log
+ * writer's chunk loss, and the trail never reached the file. */
+extern void Sam3DSWatchdogTrail( char *pszBuf, int ctBuf);
+/* B26: PAA trail for the heartbeat's HB2 companion line (verdict
+ * build25 section 9.1(a): the trail rides the line class that
+ * provably survives -- the heartbeat -- not only the OPEN). */
+extern void Sam3DSHeartbeatTrail( char *pszBuf, int ctBuf);
+
+/* SAM3DS B25 (patch 32, class 78 round 2): frame-event ring. The
+ * last 48 backend frame events with ms timestamps; dumped by the
+ * watchdog when a stall episode opens. An event records a
+ * COMPLETION or a SUBMISSION milestone; the dump names the most
+ * recent completion kind and its age, which is the fact B24's
+ * silent tails never carried. */
+struct CTRFrameEvent {
+  u64   tmMs;      // osGetTime() at the event
+  INDEX iKind;     // CTR_FEVT_*
+  INDEX iA, iB;
+};
+#define CTR_FEVT_RING 48
+static CTRFrameEvent CTR_aFrameEvents[CTR_FEVT_RING];
+static INDEX CTR_iFrameEventNext = 0;   // next write slot (ring)
+static INDEX CTR_ctFrameEvents = 0;     // lifetime events noted
+
+void CTR_FrameEventNote( INDEX iKind, INDEX iA, INDEX iB)
+{
+  CTRFrameEvent &ev = CTR_aFrameEvents[CTR_iFrameEventNext];
+  ev.tmMs = osGetTime();
+  ev.iKind = iKind;
+  ev.iA = iA;
+  ev.iB = iB;
+  CTR_iFrameEventNext = (CTR_iFrameEventNext+1) % CTR_FEVT_RING;
+  CTR_ctFrameEvents++;
+}
+
+static const char *CTR_FEVTName( INDEX iKind)
+{
+  switch( iKind) {
+    case CTR_FEVT_ENDFRAME:    return "ENDFRAME";
+    case CTR_FEVT_BUDGETCYCLE: return "BUDGETCYCLE";
+    case CTR_FEVT_FRAMESPLIT:  return "FRAMESPLIT";
+    case CTR_FEVT_RINGREWIND:  return "RINGREWIND";
+    case CTR_FEVT_STAGEFENCE:  return "STAGEFENCE";
+    default:                   return "?";
+  }
+}
+
+/* SAM3DS B26 (patch 33, class 78 round 3): render sub-state trace.
+ * Storage for the census declared in Gfx_CTR.h. A shallow stack
+ * (the nesting is TICK > VIEW > SCENE > {SHADOW, WALK, MIRROR >
+ * SCENE...} -- depth 8 is generous; overflow pushes are dropped,
+ * never fatal). Pop tolerates a mismatched state id (it still
+ * closes the current state) so an unbalanced site degrades the
+ * trace instead of corrupting it. All times are osGetTime() ms. */
+static INDEX CTR_iTraceCur = 0;                 // 0 = no state open
+static INDEX CTR_aiTraceStack[8];
+static INDEX CTR_iTraceDepth = 0;
+static u64   CTR_tmTraceCurEnter = 0;           // when CTR_iTraceCur opened
+static INDEX CTR_actTraceEnter[CTR_TRACE_NSTATES+1];
+static INDEX CTR_actTraceExit[CTR_TRACE_NSTATES+1];
+static INDEX CTR_aiTraceMaxDwellMs[CTR_TRACE_NSTATES+1];
+/* SAM3DS B28 (patch 35, Item 4): per-state TOTAL dwell (ms),
+ * credited at pop with the same exclusive top-of-stack intervals
+ * the max-dwell uses (a state's total excludes its children's
+ * intervals -- the parent's clock restarts when the child pops).
+ * Nate's B27-run read was "crazyy slow... running off cpu and 1
+ * core if i had to guess"; the B26 trace only surfaced dwell in
+ * stall snapshots, so healthy-but-slow play was never priced.
+ * These totals are consumed (and zeroed) by the PHASE summary in
+ * CTR_EndFrame, on the heartbeat cadence. */
+static u64   CTR_aullTraceTotalMs[CTR_TRACE_NSTATES+1];
+
+void CTR_TracePush( INDEX iState)
+{
+  if( iState<1 || iState>CTR_TRACE_NSTATES) return;
+  CTR_actTraceEnter[iState]++;
+  if( CTR_iTraceDepth < 8) {
+    CTR_aiTraceStack[CTR_iTraceDepth++] = CTR_iTraceCur;
+  }
+  CTR_iTraceCur = iState;
+  CTR_tmTraceCurEnter = osGetTime();
+}
+
+void CTR_TracePop( INDEX iState)
+{
+  if( CTR_iTraceCur>=1 && CTR_iTraceCur<=CTR_TRACE_NSTATES) {
+    const INDEX iDwell = (INDEX)(osGetTime() - CTR_tmTraceCurEnter);
+    if( iDwell > CTR_aiTraceMaxDwellMs[CTR_iTraceCur]) {
+      CTR_aiTraceMaxDwellMs[CTR_iTraceCur] = iDwell;
+    }
+    if( iDwell>0) CTR_aullTraceTotalMs[CTR_iTraceCur] += (u64)iDwell;  // B28
+    CTR_actTraceExit[CTR_iTraceCur]++;
+  }
+  (void)iState;   // mismatch-tolerant by design (see block comment)
+  CTR_iTraceCur = (CTR_iTraceDepth>0)
+                  ? CTR_aiTraceStack[--CTR_iTraceDepth] : 0;
+  CTR_tmTraceCurEnter = osGetTime();
+}
+
+void CTR_TraceDescribe( char *pszBuf, int ctBuf, BOOL bFull)
+{
+  if( pszBuf==NULL || ctBuf<=0) return;
+  const INDEX iAge = (CTR_iTraceCur!=0)
+    ? (INDEX)(osGetTime() - CTR_tmTraceCurEnter) : 0;
+  INDEX iOpen = 0;
+  for( INDEX i=1; i<=CTR_TRACE_NSTATES; i++) {
+    iOpen += CTR_actTraceEnter[i] - CTR_actTraceExit[i];
+  }
+  if( bFull) {
+    snprintf( pszBuf, ctBuf,
+      "cur=%d age=%dms open=%d ent=%d,%d,%d,%d,%d,%d,%d "
+      "maxms=%d,%d,%d,%d,%d,%d,%d",
+      (int)CTR_iTraceCur, (int)iAge, (int)iOpen,
+      (int)CTR_actTraceEnter[1], (int)CTR_actTraceEnter[2],
+      (int)CTR_actTraceEnter[3], (int)CTR_actTraceEnter[4],
+      (int)CTR_actTraceEnter[5], (int)CTR_actTraceEnter[6],
+      (int)CTR_actTraceEnter[7],
+      (int)CTR_aiTraceMaxDwellMs[1], (int)CTR_aiTraceMaxDwellMs[2],
+      (int)CTR_aiTraceMaxDwellMs[3], (int)CTR_aiTraceMaxDwellMs[4],
+      (int)CTR_aiTraceMaxDwellMs[5], (int)CTR_aiTraceMaxDwellMs[6],
+      (int)CTR_aiTraceMaxDwellMs[7]);
+  } else {
+    snprintf( pszBuf, ctBuf,
+      "cur=%d age=%dms open=%d ent=%d,%d,%d,%d,%d,%d,%d",
+      (int)CTR_iTraceCur, (int)iAge, (int)iOpen,
+      (int)CTR_actTraceEnter[1], (int)CTR_actTraceEnter[2],
+      (int)CTR_actTraceEnter[3], (int)CTR_actTraceEnter[4],
+      (int)CTR_actTraceEnter[5], (int)CTR_actTraceEnter[6],
+      (int)CTR_actTraceEnter[7]);
+  }
+}
+
+/* ================================================================== */
+/* SAM3DS B31 (patch 38, class 78): THE WITNESS.                     */
+/*                                                                    */
+/* Spec: phase2/flood-reproduction3.md section 5; wire protocol:      */
+/* programme-support/witness-protocol.md. Full design record:         */
+/* phase2/patches/38-build31.md. The short version:                   */
+/*                                                                    */
+/* - The CELL below is stamped by engine code with plain volatile     */
+/*   stores + a sequence bump (Sam3DSWitnessStamp): no locks, no      */
+/*   formatting, no I/O on the hot path -- a few stores and one       */
+/*   svcGetSystemTick per stamp. Two waypoint layers (engine frame    */
+/*   loop + submission choke points, Witness_CTR.h) plus a 32-entry   */
+/*   transition ring, so the parked sub-state AND the road into it    */
+/*   are both recoverable.                                            */
+/* - The SAMPLER is a dedicated thread on core 2 (fallback core 1),   */
+/*   created in InitDriver_CTR and joined in EndDriver_CTR. It is     */
+/*   NOT the PREP worker: Sam3DSTexPrepStop joins PREP at every load- */
+/*   window entry, and the witness must span loads as well as the     */
+/*   cinematic/gameplay the flood lives in (patch 38 section 2). Its  */
+/*   survival argument is PREP's: B29 proved a core-2 thread keeps    */
+/*   running, queue drained and idle, straight through a flood --     */
+/*   the park is a main-thread (core 0) busy-wait and never touches   */
+/*   this thread. Nothing in the load path joins it; the only join    */
+/*   is driver teardown on a voluntary exit.                          */
+/* - Every 250 ms the sampler reads the cell and emits lines through  */
+/*   its OWN channels: a private FILE* flushed per line               */
+/*   (build31-witness.log beside the engine log) and -- primary --    */
+/*   a live UDP stream (SAM3DS_WITNESS_NET): each line is one         */
+/*   datagram, fire-and-forget on a non-blocking socket, so the       */
+/*   last records are already on the PC before any tail can be lost.  */
+/*   Both channels carry identical lines, tag-first ("SAM/31 ..."),   */
+/*   with the same stamp sequence numbers for cross-checking.         */
+/* - Emission policy: while the engine layer is flowing, one         */
+/*   heartbeat line every 20 samples (5 s). Once the newest ENGINE    */
+/*   waypoint is >=1 s old (a park, or a very slow frame), a line     */
+/*   every sample (250 ms). When that dwell crosses 2 s, the sampler  */
+/*   dumps the 32-entry transition ring once per episode (re-armed    */
+/*   when the engine frame counter next advances).                    */
+/* ================================================================== */
+#if SAM3DS_WITNESS
+
+#define SAM3DS_WITNESS_RING 32
+#define SAM3DS_WITNESS_TAG  "SAM/" SAM3DS_STR(SAM3DS_BUILD_NUMBER)
+
+struct Sam3DSWitnessRingEntry {
+  volatile ULONG ulSeq;       // stamp sequence that wrote this entry
+  volatile INDEX iWaypoint;   // SAM3DS_WP_*
+  volatile u64   tmMs;        // osGetTime() at the stamp
+  volatile INDEX iEngFrames;  // engine endframes at the stamp
+  volatile INDEX iDraws;      // lifetime draws at the stamp
+};
+
+struct Sam3DSWitnessCell {
+  volatile ULONG ulSeq;       // bumped LAST on every stamp
+  volatile INDEX iWaypoint;   // newest stamp, any layer
+  volatile u64   tmMs;        // osGetTime() of the newest stamp
+  volatile INDEX iEngWaypoint;// newest ENGINE-layer stamp (WP 1..5)
+  volatile u64   tmEngMs;     // osGetTime() of the newest engine stamp
+  volatile INDEX iEngFrames;  // CTR_ctEngineFramesEnded at stamp
+  volatile INDEX iFrames;     // CTR_ctFramesEnded at stamp
+  volatile INDEX iDraws;      // CTR_ctDrawsTotal at stamp
+  volatile INDEX iGxSub;      // CTR_ctGxSinceBegin at stamp
+  volatile INDEX iStaged;     // CTR_StageTotalStaged() at stamp
+  volatile INDEX iRingOff;    // CTR_StageOffsetNow() at stamp
+  volatile INDEX iTraceCur;   // WDTRACE current state at stamp
+  volatile INDEX iRingHead;   // next transition-ring write slot
+  Sam3DSWitnessRingEntry aRing[SAM3DS_WITNESS_RING];
+};
+static Sam3DSWitnessCell Sam3DS_gWitness;
+
+void Sam3DSWitnessStamp( INDEX iWaypoint)
+{
+  Sam3DSWitnessCell &c = Sam3DS_gWitness;
+  // ONE clock for the whole witness: osGetTime() ms -- the same
+  // clock the FEVT ring, the heartbeat and the watchdog already
+  // use, so witness times cross-reference build31.log directly and
+  // every dwell is a difference of like quantities. (The first
+  // gate run stamped svcGetSystemTick() instead: in Azahar the
+  // tick clock and osGetTime have different epochs, and every
+  // dwell came out as a garbage constant. On hardware the two
+  // happen to share an epoch, which is exactly the kind of luck
+  // a witness must not depend on.)
+  const u64 tmMs = osGetTime();
+  c.iWaypoint = iWaypoint;
+  c.tmMs = tmMs;
+  if( iWaypoint>=SAM3DS_WP_FRAME_BEGIN && iWaypoint<=SAM3DS_WP_SWAP_RET) {
+    c.iEngWaypoint = iWaypoint;
+    c.tmEngMs = tmMs;
+  }
+  c.iEngFrames = CTR_ctEngineFramesEnded;
+  c.iFrames = CTR_ctFramesEnded;
+  c.iDraws = CTR_ctDrawsTotal;
+  c.iGxSub = CTR_ctGxSinceBegin;
+  c.iStaged = (INDEX)CTR_StageTotalStaged();
+  c.iRingOff = (INDEX)CTR_StageOffsetNow();
+  c.iTraceCur = CTR_iTraceCur;
+  Sam3DSWitnessRingEntry &e = c.aRing[c.iRingHead];
+  e.iWaypoint = iWaypoint;
+  e.tmMs = tmMs;
+  e.iEngFrames = CTR_ctEngineFramesEnded;
+  e.iDraws = CTR_ctDrawsTotal;
+  e.ulSeq = c.ulSeq+1;
+  c.iRingHead = (c.iRingHead+1) % SAM3DS_WITNESS_RING;
+  __sync_synchronize();
+  c.ulSeq++;
+}
+
+static const char *Sam3DSWitnessWPName( INDEX iWaypoint)
+{
+  switch( iWaypoint) {
+    case SAM3DS_WP_FRAME_BEGIN:  return "FRAME_BEGIN";
+    case SAM3DS_WP_RENDER_START: return "RENDER_START";
+    case SAM3DS_WP_RENDER_END:   return "RENDER_END";
+    case SAM3DS_WP_SWAP_CALL:    return "SWAP_CALL";
+    case SAM3DS_WP_SWAP_RET:     return "SWAP_RET";
+    case SAM3DS_WP_BEGINFRAME:   return "BEGINFRAME";
+    case SAM3DS_WP_SUBMIT:       return "SUBMIT";
+    case SAM3DS_WP_UPLOAD:       return "UPLOAD";
+    case SAM3DS_WP_REWIND:       return "REWIND";
+    case SAM3DS_WP_FENCE_IN:     return "FENCE_IN";
+    case SAM3DS_WP_FENCE_OUT:    return "FENCE_OUT";
+    case SAM3DS_WP_ENDFRAME:     return "ENDFRAME";
+    default:                     return "NONE";
+  }
+}
+
+/* ---- sampler thread state ---------------------------------------- */
+static Thread Sam3DS_thrWitness = NULL;
+static volatile BOOL Sam3DS_bWitnessStop = FALSE;
+static FILE *Sam3DS_fWitness = NULL;          // sampler-owned handle
+static INDEX Sam3DS_iWitnessCore = -1;
+#if SAM3DS_WITNESS_NET
+static int  Sam3DS_iWitnessSock = -1;
+static struct sockaddr_in Sam3DS_sinWitness;
+static BOOL Sam3DS_bSocOwned = FALSE;         // our socInit succeeded
+static INDEX Sam3DS_ctNetSent = 0;
+static INDEX Sam3DS_ctNetFailed = 0;
+static INDEX Sam3DS_iNetErrno = 0;   // errno of the first failed send
+static char Sam3DS_strNetState[96] = "net not attempted";
+#endif
+
+/* One line, both channels, identical bytes (protocol section 2):
+ * file gets line + '\n' + fflush; the stream gets the line as one
+ * UDP datagram. Sampler thread only. */
+static void Sam3DSWitnessEmit( const char *strLine)
+{
+  if( Sam3DS_fWitness!=NULL) {
+    fputs( strLine, Sam3DS_fWitness);
+    fputc( '\n', Sam3DS_fWitness);
+    fflush( Sam3DS_fWitness);
+  }
+#if SAM3DS_WITNESS_NET
+  if( Sam3DS_iWitnessSock>=0) {
+    const int iRc = sendto( Sam3DS_iWitnessSock, strLine,
+                            (size_t)strlen( strLine), 0,
+                            (struct sockaddr*)&Sam3DS_sinWitness,
+                            sizeof(Sam3DS_sinWitness));
+    if( iRc>=0) Sam3DS_ctNetSent++;
+    else {
+      Sam3DS_ctNetFailed++;
+      if( Sam3DS_iNetErrno==0) Sam3DS_iNetErrno = errno;
+    }
+  }
+#endif
+}
+
+#if SAM3DS_WITNESS_NET
+/* Bring the stream up (sampler thread, once): read the optional
+ * config, socInit (the port's first -- class 47, logging only),
+ * open a non-blocking broadcast-capable UDP socket. Every failure
+ * degrades to the file channel alone and is reported in the
+ * W31NET header line; nothing here can stall or kill the game. */
+static void Sam3DSWitnessNetUp(void)
+{
+  char strIp[64];
+  strcpy( strIp, "255.255.255.255");   // limited broadcast default
+  int iPort = 39731;
+  FILE *fCfg = fopen( "sdmc:/sam3ds/witness.cfg", "rt");
+  if( fCfg!=NULL) {
+    char strLineBuf[128];
+    while( fgets( strLineBuf, sizeof(strLineBuf), fCfg)!=NULL) {
+      char *pEq = strchr( strLineBuf, '=');
+      if( pEq==NULL) continue;
+      *pEq = 0;
+      char *pVal = pEq+1;
+      char *pNl = strpbrk( pVal, "\r\n");
+      if( pNl!=NULL) *pNl = 0;
+      if( strcmp( strLineBuf, "ip")==0 && pVal[0]!=0) {
+        strncpy( strIp, pVal, sizeof(strIp)-1);
+        strIp[sizeof(strIp)-1] = 0;
+      } else if( strcmp( strLineBuf, "port")==0) {
+        const int iP = atoi( pVal);
+        if( iP>0 && iP<65536) iPort = iP;
+      }
+    }
+    fclose( fCfg);
+  }
+  memset( &Sam3DS_sinWitness, 0, sizeof(Sam3DS_sinWitness));
+  Sam3DS_sinWitness.sin_family = AF_INET;
+  Sam3DS_sinWitness.sin_port = htons( (u16)iPort);
+  Sam3DS_sinWitness.sin_addr.s_addr = inet_addr( strIp);
+
+  static u32 *pSocBuf = NULL;   // soc:U context, kept for process life
+  if( pSocBuf==NULL) pSocBuf = (u32*)memalign( 0x1000, 0x100000);
+  Result rcSoc = (Result)-1;
+  if( pSocBuf!=NULL) rcSoc = socInit( pSocBuf, 0x100000);
+  if( R_SUCCEEDED( rcSoc)) Sam3DS_bSocOwned = TRUE;
+  // Whether or not OUR socInit won (it can lose to an earlier owner),
+  // the socket attempt is the operative test.
+  const int iSock = socket( AF_INET, SOCK_DGRAM, 0);
+  if( iSock<0) {
+    snprintf( Sam3DS_strNetState, sizeof(Sam3DS_strNetState),
+              "socket failed (socInit rc=%08lx) -- file channel only",
+              (unsigned long)rcSoc);
+    return;
+  }
+  int iBc = 1;
+  setsockopt( iSock, SOL_SOCKET, SO_BROADCAST, &iBc, sizeof(iBc));
+  const int iFl = fcntl( iSock, F_GETFL, 0);
+  if( iFl>=0) fcntl( iSock, F_SETFL, iFl | O_NONBLOCK);
+  Sam3DS_iWitnessSock = iSock;
+  snprintf( Sam3DS_strNetState, sizeof(Sam3DS_strNetState),
+            "udp %s:%d (socInit rc=%08lx)", strIp, iPort,
+            (unsigned long)rcSoc);
+}
+#endif // SAM3DS_WITNESS_NET
+
+static void Sam3DSWitnessSamplerProc( void *pvArg)
+{
+  (void)pvArg;
+  // private file, beside the engine log, in the chosen game's root
+  // (the BootMark3DS path pattern: flavour follows the selector).
+  extern int _sam3ds_iSecondEncounter;
+  char strPath[96];
+  snprintf( strPath, sizeof(strPath), "sdmc:/sam3ds%s/%s-witness.log",
+            _sam3ds_iSecondEncounter ? "-tse" : "",
+            SAM3DS_BUILD_LOGNAME);
+  Sam3DS_fWitness = fopen( strPath, "wt");
+#if SAM3DS_WITNESS_NET
+  Sam3DSWitnessNetUp();
+#endif
+  {
+    char strHead[256];
+    snprintf( strHead, sizeof(strHead),
+      SAM3DS_WITNESS_TAG " W31HEAD file=%s core=%d t=%llu build=%s",
+      strPath, (int)Sam3DS_iWitnessCore,
+      (unsigned long long)osGetTime(), SAM3DS_BUILD_BANNER);
+    Sam3DSWitnessEmit( strHead);
+#if SAM3DS_WITNESS_NET
+    char strNet[160];
+    snprintf( strNet, sizeof(strNet), SAM3DS_WITNESS_TAG " W31NET %s",
+              Sam3DS_strNetState);
+    Sam3DSWitnessEmit( strNet);
+#else
+    Sam3DSWitnessEmit( SAM3DS_WITNESS_TAG
+      " W31NET compiled out (SAM3DS_WITNESS_NET=0) -- file channel only");
+#endif
+    if( Sam3DS_fWitness==NULL) {
+      // No file and (maybe) a stream: CPrintF is the last resort --
+      // one line, at startup, not on any hot path.
+      CPrintF( TRANS("SAM3DS B31 WITNESS: file open failed for %s (stream-only witness)\n"),
+               strPath);
+    }
+  }
+
+  INDEX iLastEngFrames = -1;
+  BOOL  bRingDumped = FALSE;
+  BOOL  bNetErrPrinted = FALSE;
+  INDEX ctSamples = 0;
+  while( !Sam3DS_bWitnessStop) {
+    svcSleepThread( 250000000LL);   // 250 ms
+    if( Sam3DS_bWitnessStop) break;
+    // snapshot the cell (double-read the sequence; one retry, then
+    // accept -- a torn snapshot costs one line, never a hang)
+    Sam3DSWitnessCell snap;
+    for( INDEX iTry=0; iTry<2; iTry++) {
+      const ULONG ulBefore = Sam3DS_gWitness.ulSeq;
+      memcpy( &snap, (const void*)&Sam3DS_gWitness, sizeof(snap));
+      if( snap.ulSeq==ulBefore) break;
+    }
+    const u64 tmNowMs = osGetTime();
+    const INDEX iDwellMs = (tmNowMs>=snap.tmMs)
+                           ? (INDEX)(tmNowMs - snap.tmMs) : 0;
+    const INDEX iEngDwellMs = (snap.tmEngMs>0 && tmNowMs>=snap.tmEngMs)
+                              ? (INDEX)(tmNowMs - snap.tmEngMs) : 0;
+    if( snap.iEngFrames != iLastEngFrames) {
+      iLastEngFrames = snap.iEngFrames;
+      bRingDumped = FALSE;   // engine moved: re-arm the ring dump
+    }
+    ctSamples++;
+    const BOOL bParked = (iEngDwellMs>=1000);
+    if( !bParked && (ctSamples % 20)!=0) continue;   // 5 s heartbeat
+    int iGxNum, iGxMax;
+    CTR_GxQueueDepth( &iGxNum, &iGxMax);
+    char strLine[320];
+    snprintf( strLine, sizeof(strLine),
+      SAM3DS_WITNESS_TAG " W31 t=%llu seq=%u wp=%s(%d) dwell=%d "
+      "engwp=%s(%d) engdwell=%d engframes=%d frames=%d draws=%d "
+      "staged=%d gxsub=%d ringoff=%d cmdbuf=%u trace=%d gxq=%d/%d "
+      "net=%d/%d",
+      (unsigned long long)tmNowMs, (unsigned)snap.ulSeq,
+      Sam3DSWitnessWPName( snap.iWaypoint), (int)snap.iWaypoint,
+      (int)iDwellMs,
+      Sam3DSWitnessWPName( snap.iEngWaypoint), (int)snap.iEngWaypoint,
+      (int)iEngDwellMs,
+      (int)snap.iEngFrames, (int)snap.iFrames, (int)snap.iDraws,
+      (int)snap.iStaged, (int)snap.iGxSub, (int)snap.iRingOff,
+      (unsigned)gpuCmdBufOffset, (int)snap.iTraceCur,
+      iGxNum, iGxMax,
+#if SAM3DS_WITNESS_NET
+      (int)Sam3DS_ctNetSent, (int)Sam3DS_ctNetFailed);
+#else
+      -1, -1);
+#endif
+    Sam3DSWitnessEmit( strLine);
+#if SAM3DS_WITNESS_NET
+    // name the stream's failure exactly once, with its errno --
+    // a silent net=0/N counter is how the first gate run's stream
+    // failure would have stayed a shrug (patch 38 section 5).
+    if( Sam3DS_iNetErrno!=0 && !bNetErrPrinted) {
+      bNetErrPrinted = TRUE;
+      char strErr[192];
+      snprintf( strErr, sizeof(strErr),
+        SAM3DS_WITNESS_TAG " W31NETERR first sendto failed "
+        "errno=%d (%s) -- stream degraded, file channel continues",
+        (int)Sam3DS_iNetErrno, strerror( (int)Sam3DS_iNetErrno));
+      Sam3DSWitnessEmit( strErr);
+    }
+#endif
+    // the road into the park: once per episode, when the engine
+    // layer has been still for 2 s, dump the transition ring
+    // oldest -> newest.
+    if( iEngDwellMs>=2000 && !bRingDumped) {
+      bRingDumped = TRUE;
+      for( INDEX k=0; k<SAM3DS_WITNESS_RING; k++) {
+        const INDEX iSlot = (snap.iRingHead + k) % SAM3DS_WITNESS_RING;
+        const Sam3DSWitnessRingEntry &e = snap.aRing[iSlot];
+        if( e.ulSeq==0) continue;
+        char strRing[192];
+        snprintf( strRing, sizeof(strRing),
+          SAM3DS_WITNESS_TAG " W31RING seq=%u wp=%s(%d) t=%llu "
+          "engframes=%d draws=%d",
+          (unsigned)e.ulSeq,
+          Sam3DSWitnessWPName( e.iWaypoint), (int)e.iWaypoint,
+          (unsigned long long)e.tmMs,
+          (int)e.iEngFrames, (int)e.iDraws);
+        Sam3DSWitnessEmit( strRing);
+      }
+    }
+  }
+  {
+    char strEnd[128];
+    snprintf( strEnd, sizeof(strEnd),
+      SAM3DS_WITNESS_TAG " W31END t=%llu seq=%u net=%d/%d",
+      (unsigned long long)osGetTime(), (unsigned)Sam3DS_gWitness.ulSeq,
+#if SAM3DS_WITNESS_NET
+      (int)Sam3DS_ctNetSent, (int)Sam3DS_ctNetFailed);
+#else
+      -1, -1);
+#endif
+    Sam3DSWitnessEmit( strEnd);
+  }
+#if SAM3DS_WITNESS_NET
+  if( Sam3DS_iWitnessSock>=0) {
+    close( Sam3DS_iWitnessSock);
+    Sam3DS_iWitnessSock = -1;
+  }
+  if( Sam3DS_bSocOwned) { socExit(); Sam3DS_bSocOwned = FALSE; }
+#endif
+  if( Sam3DS_fWitness!=NULL) {
+    fclose( Sam3DS_fWitness);
+    Sam3DS_fWitness = NULL;
+  }
+}
+
+void Sam3DSWitnessInit(void)
+{
+  if( Sam3DS_thrWitness!=NULL) return;
+  INDEX iCore = 0;
+  if( Sam3DSParCoreGranted(2)) iCore = 2;
+  else if( Sam3DSParCoreGranted(1)) iCore = 1;
+  Sam3DS_iWitnessCore = iCore;
+  Sam3DS_bWitnessStop = FALSE;
+  s32 iPrio = 0x30;
+  svcGetThreadPriority( &iPrio, CUR_THREAD_HANDLE);
+  Sam3DS_thrWitness = threadCreate( Sam3DSWitnessSamplerProc, NULL,
+                                    256*1024, (int)iPrio, (int)iCore,
+                                    false);
+  if( Sam3DS_thrWitness==NULL) {
+    Sam3DS_iWitnessCore = -1;
+    CPrintF( TRANS("SAM3DS B31 WITNESS: sampler threadCreate failed (core=%d) -- witness off\n"),
+             (int)iCore);
+  }
+}
+
+void Sam3DSWitnessShutdown(void)
+{
+  if( Sam3DS_thrWitness==NULL) return;
+  Sam3DS_bWitnessStop = TRUE;
+  threadJoin( Sam3DS_thrWitness, U64_MAX);
+  threadFree( Sam3DS_thrWitness);
+  Sam3DS_thrWitness = NULL;
+  Sam3DS_iWitnessCore = -1;
+}
+#else  // SAM3DS_WITNESS == 0: stripped build -- empty entry points
+void Sam3DSWitnessStamp( INDEX iWaypoint) { (void)iWaypoint; }
+void Sam3DSWitnessInit(void) {}
+void Sam3DSWitnessShutdown(void) {}
+#endif // SAM3DS_WITNESS
+
+/* Watchdog episode state (B25): an episode OPENS when the engine
+ * endframe counter has not advanced for >2 s and CLOSES when it
+ * next advances; both transitions print. The most recent closed
+ * episode's duration is carried in the heartbeat via the accessors
+ * below, so even a log cut before the close line shows whether the
+ * tail was inside an episode and how long the last one ran. */
+static INDEX CTR_iWatchdogLastStallMs = -1;
+static BOOL  CTR_bWatchdogEpisodeOpen = FALSE;
+INDEX CTR_WatchdogLastStallMs(void)  { return CTR_iWatchdogLastStallMs; }
+BOOL  CTR_WatchdogEpisodeOpen(void)  { return CTR_bWatchdogEpisodeOpen; }
+
+static void CTR_WatchdogDumpEvents( u64 tmNow)
+{
+  // oldest -> newest over the live entries, capped at the last 24
+  const INDEX ctLive = (CTR_ctFrameEvents<CTR_FEVT_RING)
+                       ? CTR_ctFrameEvents : CTR_FEVT_RING;
+  const INDEX ctShow = (ctLive<24) ? ctLive : 24;
+  INDEX iLastCompletionKind = 0;
+  u64   tmLastCompletion = 0;
+  for( INDEX k=0; k<ctShow; k++) {
+    const INDEX iSlot = (CTR_iFrameEventNext - ctShow + k + CTR_FEVT_RING)
+                        % CTR_FEVT_RING;
+    const CTRFrameEvent &ev = CTR_aFrameEvents[iSlot];
+    CPrintF( TRANS("SAM3DS B25 FEVT age=%dms %s a=%d b=%d\n"),
+             (int)(tmNow - ev.tmMs), CTR_FEVTName( ev.iKind),
+             (int)ev.iA, (int)ev.iB);
+    if( ev.iKind==CTR_FEVT_ENDFRAME || ev.iKind==CTR_FEVT_BUDGETCYCLE) {
+      iLastCompletionKind = ev.iKind;
+      tmLastCompletion = ev.tmMs;
+    }
+  }
+  if( iLastCompletionKind!=0) {
+    CPrintF( TRANS("SAM3DS B25 FEVT last completion %s %d ms ago; the wait since is for the engine's next SwapBuffers -> CTR_EndFrame (no backend endframe has run)\n"),
+             CTR_FEVTName( iLastCompletionKind),
+             (int)(tmNow - tmLastCompletion));
+  } else {
+    CPrintF( TRANS("SAM3DS B25 FEVT no completion event in the ring; the wait is for the engine's next SwapBuffers -> CTR_EndFrame\n"));
+  }
+}
+
+/* SAM3DS B26 (patch 33): the check is now a poll with two callers --
+ * the budget check (as B24/B25) and the ring fence's entry
+ * (CTR_WatchdogFenceEntry below; verdict build25 section 9.1(b)).
+ * The episode state moved to file scope so both polls share one
+ * episode. The OPEN payload is SPLIT into short lines (verdict
+ * build25 section 2: both B25 OPENs truncated mid-word at ~305
+ * chars and the describe tail -- the PAA fields -- never reached
+ * the file; the FEVT header then concatenated onto the stump).
+ * Each line below is < ~210 chars, so the log writer's chunk loss
+ * can cost at most one line, and the trail has its own. All tail
+ * line classes now carry t= (osGetTime ms) so a future tail's
+ * duration is measurable (verdict section 9.1(d)). */
+static INDEX CTR_iWatchdogEngAtLastCheck = -1;
+static u64   CTR_tmWatchdogLastAdvance = 0;
+static u64   CTR_tmWatchdogEpisodeStart = 0;
+/* SAM3DS B28 (patch 35): when the last repeating WDSTALL snapshot
+ * printed (0 = none yet this stall); reset on every engine-frame
+ * advance so each new stall snapshots immediately. */
+static u64   CTR_tmWatchdogLastSnap = 0;
+
+/* SAM3DS B28 (patch 35, verdict build27 section 5 + section 9
+ * item 2): WHY THE EPISODE OPEN NEVER NARRATED THE TERMINAL FLOOD
+ * -- the diagnosis this build's fix is shaped by, from this source.
+ * The poll's arithmetic is NOT wrong: the only writer of
+ * CTR_tmWatchdogLastAdvance is the advance branch above, and it
+ * fires only on a genuine CTR_EndFrame (the budget force-cycle
+ * increments CTR_ctFramesEnded, never CTR_ctEngineFramesEnded --
+ * B25's separation, verified in this tree); the episode flag
+ * cannot stick from a prior episode (B27's episodes 1-2 CLOSEd on
+ * the record). The defect is structural: narration was SINGLE-SHOT
+ * and THRESHOLD-LATE. One OPEN block, emitted once, >2 s after the
+ * last completion, through the same buffered log path whose tail
+ * loss every flood verdict documents (B25: chunk loss truncated
+ * both OPENs; B27: the file cuts mid-line-class) -- and the
+ * episode flag latches TRUE *before* the first print, so if that
+ * one emission lands in the final unflushed window (B27's
+ * timeline puts the crossing within ~0.5 s of the file cut), no
+ * code path ever narrates again, however long the park lasts,
+ * with every poll executing perfectly. Compounding it, no
+ * surviving tail line carried the stall age, so "not yet crossed"
+ * and "crossed and lost" were undecidable from the log -- the
+ * ambiguity that consumed two verdicts. The fix below therefore
+ * does not touch the episode machinery (it works in recoverable
+ * stalls): it adds a REPEATING snapshot on the stall clock --
+ * every poll from either site, budget or fence, prints the full
+ * WDTRACE split at most once per second for as long as no engine
+ * frame completes -- and stamps the live stall age onto the
+ * budget-reset line, the tail's most frequent survivor. A stall
+ * can no longer go unnarrated unless the log itself stops. */
+static void CTR_WatchdogPoll( const char *strVia)
+{
+  if( CTR_iWatchdogEngAtLastCheck<0) {
+    CTR_iWatchdogEngAtLastCheck = CTR_ctEngineFramesEnded;
+    CTR_tmWatchdogLastAdvance = osGetTime();
+    return;
+  }
+  const u64 tmNow = osGetTime();
+  if( CTR_ctEngineFramesEnded != CTR_iWatchdogEngAtLastCheck) {
+    // engine frames are completing again: re-arm, and CLOSE any
+    // open episode on the record (B24's latch never logged a
+    // close, so a recovered stall and a terminal one read alike).
+    CTR_iWatchdogEngAtLastCheck = CTR_ctEngineFramesEnded;
+    CTR_tmWatchdogLastAdvance = tmNow;
+    CTR_tmWatchdogLastSnap = 0;   // B28: next stall snapshots afresh
+    if( CTR_bWatchdogEpisodeOpen) {
+      CTR_bWatchdogEpisodeOpen = FALSE;
+      CTR_iWatchdogLastStallMs = (INDEX)(tmNow - CTR_tmWatchdogEpisodeStart);
+      CPrintF( TRANS("SAM3DS B26 WATCHDOG episode CLOSE t=%d after %d ms; engine frames resumed at engframes=%d frames=%d\n"),
+               (int)tmNow, (int)CTR_iWatchdogLastStallMs,
+               (int)CTR_ctEngineFramesEnded, (int)CTR_ctFramesEnded);
+    }
+    return;
+  }
+  const u64 ullAge = tmNow - CTR_tmWatchdogLastAdvance;
+  if( ullAge<=2000) return;
+  if( !CTR_bWatchdogEpisodeOpen) {
+  // OPEN a new episode: machine state first, then the frontend
+  // state, the PAA trail and the sub-state trace on their own
+  // lines, then the frame-event ring so the stall narrates its
+  // own run-up.
+  CTR_bWatchdogEpisodeOpen = TRUE;
+  CTR_tmWatchdogEpisodeStart = CTR_tmWatchdogLastAdvance;
+  int iGxNum, iGxMax;
+  CTR_GxQueueDepth( &iGxNum, &iGxMax);
+  CPrintF( TRANS("SAM3DS B26 WATCHDOG episode OPEN via=%s t=%d: no engine frame end for %d ms; engframes=%d frames=%d draws=%d gxsub=%d cmdbuf=%u/%u gxq=%d/%d inframe=%d\n"),
+           strVia, (int)tmNow, (int)(tmNow-CTR_tmWatchdogLastAdvance),
+           (int)CTR_ctEngineFramesEnded, (int)CTR_ctFramesEnded,
+           (int)CTR_ctDrawsTotal,
+           (int)CTR_ctGxSinceBegin,
+           (unsigned)gpuCmdBufOffset, (unsigned)gpuCmdBufSize,
+           iGxNum, iGxMax, (int)CTR_bInFrame);
+  CPrintF( TRANS("SAM3DS B26 WDOPEN2 ringoff=%d ringtotal=%d rewinds=%d fences=%d fencelastms=%d fenceforced=%d\n"),
+           (int)CTR_StageOffsetNow(), (int)CTR_StageTotalStaged(),
+           (int)CTR_StageRewindCount(), (int)CTR_StageSyncCount(),
+           (int)CTR_StageSyncLastMs(), (int)CTR_StageFenceForcedCount());
+  char strState[256];
+  Sam3DSWatchdogDescribe( strState, sizeof(strState));
+  CPrintF( TRANS("SAM3DS B26 WDSTATE %s\n"), strState);
+  char strTrail[256];
+  Sam3DSWatchdogTrail( strTrail, sizeof(strTrail));
+  CPrintF( TRANS("SAM3DS B26 WDTRAIL %s\n"), strTrail);
+  char strTrace[256];
+  CTR_TraceDescribe( strTrace, sizeof(strTrace), TRUE);
+  CPrintF( TRANS("SAM3DS B26 WDTRACE %s\n"), strTrace);
+  CTR_WatchdogDumpEvents( tmNow);
+  }
+  /* SAM3DS B28 (patch 35): the repeating stall snapshot -- the
+   * fix proper (diagnosis above). Runs on EVERY poll that finds
+   * the stall older than the episode threshold, from whichever
+   * site polled (budget or fence -- a fence entry inside a stall
+   * narrates with via=fence), at most once per 1000 ms of stall
+   * time, for as long as the stall lasts. Repetition is the
+   * point: any single emission can still be lost with a log tail;
+   * the park outlasts the loss window by minutes, so the parked
+   * state -- cur, its age, the full enter/max split -- reaches
+   * the file again and again until the process dies. This is the
+   * snapshot the WALK suspect's trial depends on. */
+  if( CTR_tmWatchdogLastSnap==0
+      || (tmNow-CTR_tmWatchdogLastSnap)>=1000) {
+    CTR_tmWatchdogLastSnap = tmNow;
+    int iGxNum, iGxMax;
+    CTR_GxQueueDepth( &iGxNum, &iGxMax);
+    CPrintF( TRANS("SAM3DS B28 WDSTALL via=%s t=%d stall=%d engframes=%d frames=%d draws=%d gxq=%d/%d inframe=%d\n"),
+             strVia, (int)tmNow, (int)ullAge,
+             (int)CTR_ctEngineFramesEnded, (int)CTR_ctFramesEnded,
+             (int)CTR_ctDrawsTotal, iGxNum, iGxMax, (int)CTR_bInFrame);
+    char strSnapTrace[256];
+    CTR_TraceDescribe( strSnapTrace, sizeof(strSnapTrace), TRUE);
+    CPrintF( TRANS("SAM3DS B28 WDTRACE %s\n"), strSnapTrace);
+  }
+}
+
+static void CTR_WatchdogCheck(void)
+{
+  CTR_WatchdogPoll( "budget");
+}
+
+/* B26 fence-entry poll (declared in Gfx_CTR.h): called at
+ * CTR_StageSyncBounded entry in Gfx_wrapper_CTR.cpp, BEFORE the
+ * fence waits -- a path B25 proved runs inside flood tails (three
+ * RINGFENCE enters printed there). If the engine has been stalled
+ * >2 s, the episode OPEN is written from here even if every later
+ * line of the tail is lost. */
+void CTR_WatchdogFenceEntry(void)
+{
+  CTR_WatchdogPoll( "fence");
+}
+
+void CTR_GxBudgetCheck( const char *strSite)
+{
+  if( !CTR_bInFrame) return;
+  CTR_WatchdogCheck();
+  /* Build 18 (patch 24): budget the resource that actually ran out.
+   * gpuCmdBufOffset/gpuCmdBufSize are libctru's public globals
+   * (3ds/gpu/gpu.h): the live fill of the citro3d command buffer the
+   * current frame is appending to. At 75% full (0xC000 of the stock
+   * 0x10000 words; 0x30000 of Build 18's raised 0x40000), release the
+   * accumulated list mid-frame with C3D_FrameSplit(0) -- citro3d's
+   * intended valve: it appends the flush/invalidate commands,
+   * GPUCMD_Splits and submits, and drawing continues in the SAME
+   * frame with the remainder of the buffer. No repaint, no clear, no
+   * FrameBegin/End pairing risk -- strictly safer than the queue
+   * force-cycle below, which is why this check is safe at every
+   * existing call site (draw/upload/clearcolor/cleardepth entries:
+   * each already tolerates the far more invasive force-cycle, and
+   * FrameSplit is a no-op when nothing has been drawn yet). The
+   * staging ring is NOT touched: the crash analysis exonerated it --
+   * its rewinds were the same flood seen from the staging side. */
+  if( gpuCmdBufSize>0) {
+    const u32 ulHighWater = gpuCmdBufSize - gpuCmdBufSize/4;
+    if( gpuCmdBufOffset >= ulHighWater) {
+      static INDEX ctCmdSplitLogged = 0;
+      if( ctCmdSplitLogged<200) {
+        ctCmdSplitLogged++;
+        CPrintF( TRANS("SAM3DS B21 cmdsplit at %s t=%d (cmdbuf was %u/%u words, draws=%d)\n"),
+                 strSite, (int)osGetTime(),
+                 (unsigned)gpuCmdBufOffset, (unsigned)gpuCmdBufSize,
+                 (int)CTR_ctDrawsTotal);
+      }
+      C3D_FrameSplit( 0);
+      CTR_ctCmdSplits++;
+      CTR_GxSubmit( 1);   // the split submits one command list
+      CTR_FrameEventNote( CTR_FEVT_FRAMESPLIT, (INDEX)gpuCmdBufOffset, 0);
+    }
+  }
+  if( CTR_ctGxSinceBegin < CTR_GX_BUDGET) return;
+  // SAM3DS B26: t= stamp (verdict build25 section 9.1(d)) -- the
+  // budget reset is the flood tail's most frequent line class, and
+  // B25's tail carried no timestamps at all, so its duration (and
+  // with it the watchdog's missing OPEN) was unmeasurable.
+  // SAM3DS B28 (patch 35): the reset line gains engstall -- the
+  // live age of the engine-frame counter (ms since the last
+  // CTR_EndFrame). The reset is the flood tail's most frequent
+  // survivor; with the age on every one of them, "not yet crossed"
+  // vs "crossed and lost" is decidable from any tail fragment
+  // (verdict build27 section 5's undecidable question).
+  CPrintF( TRANS("SAM3DS B21 gx-budget reset at %s t=%d (gxsub was %d, engstall=%dms)\n"),
+           strSite, (int)osGetTime(), (int)CTR_ctGxSinceBegin,
+           (CTR_iWatchdogEngAtLastCheck<0)
+             ? -1 : (int)(osGetTime()-CTR_tmWatchdogLastAdvance));
+  CTR_FrameEventNote( CTR_FEVT_BUDGETCYCLE, CTR_ctGxSinceBegin, 0);
+  C3D_FrameEnd( 0);
+  CTR_bInFrame = FALSE;
+  CTR_ctFramesEnded++;
+  CTR_OpenFrame( FALSE);
+}
+
+void CTR_EndFrame(void)
+{
+  if( !CTR_bInFrame) return;
+  // Build 18: snapshot the command-buffer fill of the frame that is
+  // about to end (see CTR_ulCmdBufAtEnd's declaration comment).
+  CTR_ulCmdBufAtEnd = gpuCmdBufOffset;
+  CTR_ulCmdBufSizeAtEnd = gpuCmdBufSize;
+  // patch 15 (Build 9): TESTQUAD probe -- the seam is HERE, not inside
+  // ctr_DrawElements: SwapBuffers reaches this function only after ALL
+  // of the frame's engine draws have been submitted, and the probe
+  // must land after them (uniforms/BufInfo are per-draw state, so a
+  // mid-frame hook would be overwritten by the next engine draw). The
+  // probe sets every piece of state it depends on explicitly and
+  // restores nothing (the next frame's draws re-emit all state via
+  // CTR_EmitState/CTR_UploadMatrices -- see Gfx_wrapper_CTR.cpp).
+  // Patch 17 (Build 11): the probe at this seam is now ORIENT.
+  CTR_OrientProbe();
+  C3D_FrameEnd( 0);
+  CTR_GxSubmit( 2);   // command-list + display transfer (booked for the record)
+  CTR_bInFrame = FALSE;
+  CTR_bFirstFrame = FALSE;   // patch 10/F2: first-frame syncs are done
+  CTR_ctFramesEnded++;
+  CTR_ctEngineFramesEnded++;   // B25: engine completions only (watchdog)
+  CTR_FrameEventNote( CTR_FEVT_ENDFRAME,
+                      CTR_ctEngineFramesEnded, CTR_ctDrawsTotal);
+  Sam3DSWitnessStamp( SAM3DS_WP_ENDFRAME);   // SAM3DS B31: witness
+  // Build 5 observability, patch 13 caps raised: pairing marker for
+  // the first 120 frames, then a heartbeat every 300 frames carrying
+  // the absorbed-rebegin count (patch 13: expect ~2 rebegins per
+  // endframe in the menu -- DoMenu's two relocks -- and ZERO
+  // stale-frame lines, which no longer exist as a code path).
+  // Build 19 (lane LOAD deferred seam): the "menu" LOADTIMER mark
+  // fires at the FIRST CTR_EndFrame -- the first presented frame is
+  // the menu coming up. Helper is Sam3DSLoadMark (Memory.cpp),
+  // extern-declared here exactly as the LOAD lane did at its sites.
+  {
+    static BOOL bMenuMarked = FALSE;
+    if( !bMenuMarked) {
+      bMenuMarked = TRUE;
+      extern void Sam3DSLoadMark( const char *strStage );
+      Sam3DSLoadMark("menu");
+    }
+  }
+  if( CTR_ctFramesEnded<=120) {
+    CPrintF( TRANS("SAM3DS B21 endframe %d\n"), (int)CTR_ctFramesEnded);
+  } else if( (CTR_ctFramesEnded % 300)==0) {
+    // Build 19 (lane LOCK deferred seam): heartbeat gains the ring /
+    // ring-sync state (verdict Build 19 item 1(ii)) -- ring offset +
+    // cumulative staged total, rewind count, sync count, timeouts and
+    // the last sync's duration. CTR_StageSyncInFlight() /
+    // CTR_StageSyncEnterTick() stay available for a future watchdog.
+    // SAM3DS B24 (patch 31): heartbeat gains the GX queue depth
+    // (class 78's fatal gauge -- see CTR_GxQueueDepth).
+    int iGxNum, iGxMax;
+    CTR_GxQueueDepth( &iGxNum, &iGxMax);
+    // SAM3DS B25 (patch 32): heartbeat gains the engine-only frame
+    // count and the watchdog's last-stall state (verdict build24
+    // section 9.1(b)): a log cut mid-flood still shows, at its last
+    // heartbeat, whether an episode had closed before and for how
+    // long, and the syncs= fields below now describe the ring
+    // FENCE (attempts / last wait ms / timeouts).
+    CPrintF( TRANS("SAM3DS HB frame=%d engframes=%d gxsub=%d rebegins=%d draws=%d cmdbuf=%u/%u splits=%d ringoff=%d ringtotal=%d rewinds=%d syncs=%d synclastms=%d synctimeouts=%d gxq=%d/%d wdlast=%d wdopen=%d\n"),
+             (int)CTR_ctFramesEnded, (int)CTR_ctEngineFramesEnded,
+             (int)CTR_ctGxSinceBegin,
+             (int)CTR_ctRebegins, (int)CTR_ctDrawsTotal,
+             (unsigned)CTR_ulCmdBufAtEnd, (unsigned)CTR_ulCmdBufSizeAtEnd,
+             (int)CTR_ctCmdSplits,
+             (int)CTR_StageOffsetNow(), (int)CTR_StageTotalStaged(),
+             (int)CTR_StageRewindCount(), (int)CTR_StageSyncCount(),
+             (int)CTR_StageSyncLastMs(), (int)CTR_StageSyncTimeoutCount(),
+             iGxNum, iGxMax,
+             (int)CTR_WatchdogLastStallMs(),
+             (int)CTR_WatchdogEpisodeOpen());
+    // SAM3DS B26 (patch 33, verdict build25 sections 9.1(a) and
+    // 9.1(d)): HB2 companion line -- the PAA trail and the render
+    // sub-state trace ride the heartbeat cadence on their OWN
+    // line (B25's OPEN truncation is what one long line risks),
+    // t=-stamped. The heartbeat stops when CTR_EndFrame stops,
+    // so the LAST HB2 before a flood names the state the engine
+    // was in one heartbeat before the park, and the PAA dispatch
+    // the opening phase had most recently reached.
+    {
+      char strHBTrail[128];
+      Sam3DSHeartbeatTrail( strHBTrail, sizeof(strHBTrail));
+      char strHBTrace[192];
+      CTR_TraceDescribe( strHBTrace, sizeof(strHBTrace), FALSE);
+      CPrintF( TRANS("SAM3DS B26 HB2 t=%d %s trace %s\n"),
+               (int)osGetTime(), strHBTrail, strHBTrace);
+    }
+    // SAM3DS B28 (patch 35, Item 4): CPU phase pricing. Nate's
+    // B27-run read -- "crazyy slow... running off cpu and 1 core
+    // if i had to guess" -- and the source answer (patch 35
+    // section 4) is that every traced phase runs on the one main
+    // thread, so the phases' dwell IS the frame's CPU price.
+    // This line prices it in healthy play, not only in stalls:
+    // per-phase exclusive dwell totals over the window since the
+    // last PHASE line (~300 completed frames, the HB cadence),
+    // the window's engine-frame count and wall time, the mean
+    // engine-frame time, and the untraced remainder (frame time
+    // no phase bracket covers -- frontend, IO, waits). Totals
+    // are credited at pop, so a state open across a window
+    // boundary bills the window it closes in; boundary noise
+    // only. The window counters reset here, after the read.
+    {
+      static u64   tmPhaseLast = 0;
+      static INDEX ctPhaseEngLast = 0;
+      const u64 tmNowP = osGetTime();
+      if( tmPhaseLast!=0) {
+        const INDEX ctWinEng = CTR_ctEngineFramesEnded - ctPhaseEngLast;
+        const INDEX iWinMs = (INDEX)(tmNowP - tmPhaseLast);
+        const INDEX iMean = (ctWinEng>0) ? (iWinMs/ctWinEng) : -1;
+        INDEX iSum = 0;
+        for( INDEX i=1; i<=CTR_TRACE_NSTATES; i++) {
+          iSum += (INDEX)CTR_aullTraceTotalMs[i];
+        }
+        INDEX iUntraced = iWinMs - iSum;
+        if( iUntraced<0) iUntraced = 0;
+        CPrintF( TRANS("SAM3DS B28 PHASE t=%d wineng=%d winms=%d meaneng=%dms tick=%d view=%d scene=%d walk=%d shadow=%d mirror=%d swap=%d untraced=%d\n"),
+                 (int)tmNowP, (int)ctWinEng, iWinMs, iMean,
+                 (int)CTR_aullTraceTotalMs[1], (int)CTR_aullTraceTotalMs[2],
+                 (int)CTR_aullTraceTotalMs[3], (int)CTR_aullTraceTotalMs[4],
+                 (int)CTR_aullTraceTotalMs[5], (int)CTR_aullTraceTotalMs[6],
+                 (int)CTR_aullTraceTotalMs[7], iUntraced);
+      }
+      tmPhaseLast = tmNowP;
+      ctPhaseEngLast = CTR_ctEngineFramesEnded;
+      for( INDEX i=1; i<=CTR_TRACE_NSTATES; i++) {
+        CTR_aullTraceTotalMs[i] = 0;
+      }
+    }
+    // SAM3DS B29 (patch 36): PREP receipt on the same cadence --
+    // the gameplay texture-prep worker's counters (core, prepared
+    // count / ready bytes, first-bind hits vs inline fallbacks,
+    // queue depth, discards, active flag). The card's free-play
+    // minute is read off the delta of these lines.
+    // SAM3DS B30 (patch 37): the receipt gains the widened set's
+    // accounting -- cumulative enqueued / cancelled, and the hit
+    // split by phase (hitsopening vs hitsfree) -- so a hardware
+    // run names which population the hits came from.
+    {
+      INDEX iPrepCore, iPrepDone, iPrepBytes, iPrepHits, iPrepInline,
+            iPrepQueued, iPrepDiscarded, iPrepActive;
+      INDEX iPrepEnqueued, iPrepCancelled, iPrepHitsOpening, iPrepHitsFree;
+      Sam3DSTexPrepStats( &iPrepCore, &iPrepDone, &iPrepBytes, &iPrepHits,
+                          &iPrepInline, &iPrepQueued, &iPrepDiscarded,
+                          &iPrepActive, &iPrepEnqueued, &iPrepCancelled,
+                          &iPrepHitsOpening, &iPrepHitsFree);
+      CPrintF( TRANS("SAM3DS B30 PREP core=%d enqueued=%d prepared=%d bytes=%d hits=%d hitsopening=%d hitsfree=%d inline=%d queued=%d discarded=%d cancelled=%d active=%d\n"),
+               (int)iPrepCore, (int)iPrepEnqueued, (int)iPrepDone,
+               (int)iPrepBytes, (int)iPrepHits, (int)iPrepHitsOpening,
+               (int)iPrepHitsFree, (int)iPrepInline, (int)iPrepQueued,
+               (int)iPrepDiscarded, (int)iPrepCancelled, (int)iPrepActive);
+    }
+  }
+}
+
+/* ---- bottom-screen loading bar (Build 19 lane BAR) ------------------- */
+/* Design constraints, in load-bearing order:
+ * 1. FRAME DISCIPLINE: the bar draws INSIDE the caller's already-open
+ *    citro3d frame -- C3D_FrameDrawOn(bottom) ... draw ...
+ *    C3D_FrameDrawOn(top) restore -- and NEVER opens a private
+ *    FrameBegin/FrameEnd pair (the Builds 3-5 desync class). The
+ *    caller's SwapBuffers -> CTR_EndFrame presents both screens.
+ * 2. DEDICATED VERTEX BUFFER: all bar/glyph vertices live in ONE
+ *    linearAlloc buffer allocated once at InitDriver. Nothing here
+ *    touches CTR_StageAlloc's staging ring, so a bar draw can never
+ *    trigger a ring rewind, the rewind's unbounded C3D_FrameSync()
+ *    (the Build 18 hard-lock wait), or a budget reset -- CTR_GxBudget
+ *    Check is deliberately NOT called from this path; the whole bar
+ *    books exactly 3 GX submissions (clear + 2 draws), far under the
+ *    Build 5 budget of 20.
+ * 3. FRONTEND-OWNED FONT: no engine text path reaches the bottom
+ *    screen, so the bar carries its own 3x5 mini-font atlas, generated
+ *    at init following the ORIENT-probe pattern (procedural texels ->
+ *    Morton swizzle with the wrapper's full row reversal -> citro3d
+ *    upload; see CTR_BuildOrientTexture in Gfx_wrapper_CTR.cpp).
+ * 4. HONEST NUMBERS ONLY: the fill is the hook's per-stage fraction,
+ *    verbatim; counts come from CTR_gLoadCounts (WorldIO write-sites
+ *    pending -- see lane-bar-notes.md). fCompleted<0 = label-only
+ *    frame with an EMPTY bar (boot); nothing is ever interpolated.
+ * State pollution: like the ORIENT probe, this draw sets every piece
+ * of state it depends on and restores none -- the next engine draw
+ * re-emits cull/depth/alpha/TEV-0/uniforms/BufInfo via CTR_EmitState,
+ * CTR_UploadMatrices and ctr_DrawElements (verified against
+ * Gfx_wrapper_CTR.cpp, same argument as the probe's header comment).
+ * The one stale-bind caveat is identical too: an untextured engine
+ * draw's TEV never samples texture 0, so the font bind left behind
+ * is inert. The draw-target restore, by contrast, IS done here --
+ * FrameDrawOn is frame state the engine does NOT re-assert per draw.
+ */
+
+// vertex layout identical to the wrapper's CTRVtx (AttrInfo 0x210):
+// position float3, texcoord float4, colour float4.
+struct CTRBUIVtx {
+  FLOAT x, y, z;
+  FLOAT s, t, r, q;
+  FLOAT cr, cg, cb, ca;
+};
+#define CTR_BUI_MAXVTX 3072   // bar worst case ~500; TOUCHKB keyboard ~2050
+static CTRBUIVtx *CTR_pBUIVtx = NULL;   // linearAlloc'd at InitDriver
+static INDEX      CTR_ctBUIVtx = 0;     // verts emitted this draw
+
+// 3x5 mini-font: 5 rows of 3 pixels per glyph, '#' = on. Glyph order:
+// A-Z, 0-9, then / . - : % ( ) + ' and (TOUCHKB lane) ~ , ; < > = _
+// (index via CTR_BUI_GlyphIndex). Atlas is 16x4 = 64 cells, 52 used.
+static const char *CTR_apszFont[52] = {
+  ".#." "#.#" "###" "#.#" "#.#",   // A
+  "##." "#.#" "##." "#.#" "##.",   // B
+  ".##" "#.." "#.." "#.." ".##",   // C
+  "##." "#.#" "#.#" "#.#" "##.",   // D
+  "###" "#.." "##." "#.." "###",   // E
+  "###" "#.." "##." "#.." "#..",   // F
+  ".##" "#.." "#.#" "#.#" ".##",   // G
+  "#.#" "#.#" "###" "#.#" "#.#",   // H
+  "###" ".#." ".#." ".#." "###",   // I
+  "..#" "..#" "..#" "#.#" ".#.",   // J
+  "#.#" "#.#" "##." "#.#" "#.#",   // K
+  "#.." "#.." "#.." "#.." "###",   // L
+  "#.#" "###" "#.#" "#.#" "#.#",   // M
+  "#.#" "###" "###" "#.#" "#.#",   // N
+  ".#." "#.#" "#.#" "#.#" ".#.",   // O
+  "##." "#.#" "##." "#.." "#..",   // P
+  ".#." "#.#" "#.#" "#.#" ".##",   // Q
+  "##." "#.#" "##." "#.#" "#.#",   // R
+  ".##" "#.." ".#." "..#" "##.",   // S
+  "###" ".#." ".#." ".#." ".#.",   // T
+  "#.#" "#.#" "#.#" "#.#" "###",   // U
+  "#.#" "#.#" "#.#" "#.#" ".#.",   // V
+  "#.#" "#.#" "#.#" "###" "#.#",   // W
+  "#.#" "#.#" ".#." "#.#" "#.#",   // X
+  "#.#" "#.#" ".#." ".#." ".#.",   // Y
+  "###" "..#" ".#." "#.." "###",   // Z
+  "###" "#.#" "#.#" "#.#" "###",   // 0
+  ".#." "##." ".#." ".#." "###",   // 1
+  "##." "..#" ".#." "#.." "###",   // 2
+  "##." "..#" ".#." "..#" "##.",   // 3
+  "#.#" "#.#" "###" "..#" "..#",   // 4
+  "###" "#.." "##." "..#" "##.",   // 5
+  ".##" "#.." "##." "#.#" ".#.",   // 6
+  "###" "..#" ".#." ".#." ".#.",   // 7
+  ".#." "#.#" ".#." "#.#" ".#.",   // 8
+  ".#." "#.#" ".##" "..#" "##.",   // 9
+  "..#" "..#" ".#." "#.." "#..",   // /
+  "..." "..." "..." "..." ".#.",   // .
+  "..." "..." "###" "..." "...",   // -
+  "..." ".#." "..." ".#." "...",   // :
+  "#.#" "..#" ".#." "#.." "#.#",   // %
+  "..#" ".#." ".#." ".#." "..#",   // (
+  "#.." ".#." ".#." ".#." "#..",   // )
+  "..." ".#." "###" ".#." "...",   // +
+  ".#." ".#." "..." "..." "...",   // '
+  ".#." "#.#" "..." "..." "...",   // ~  (TOUCHKB)
+  "..." "..." "..." ".#." "#..",   // ,  (TOUCHKB)
+  "..." ".#." "..." ".#." "#..",   // ;  (TOUCHKB)
+  "..#" ".#." "#.." ".#." "..#",   // <  (TOUCHKB)
+  "#.." ".#." "..#" ".#." "#..",   // >  (TOUCHKB)
+  "..." "###" "..." "###" "...",   // =  (TOUCHKB)
+  "..." "..." "..." "..." "###",   // _  (TOUCHKB)
+};
+// atlas: 16x4 cells of 8x8 in a 128x32 RGBA8 texture; glyph pixels sit
+// at cell+(1..3, 1..5). Texel bytes are A,B,G,R (GPU_RGBA8 memory
+// order); glyph texels are all-255 and background all-0, so the byte
+// order is moot for this atlas.
+#define CTR_FONT_TEX_W 128
+#define CTR_FONT_TEX_H 32
+static C3D_Tex CTR_texFont;
+static BOOL    CTR_bFontReady = FALSE;
+
+static INDEX CTR_BUI_GlyphIndex( char ch)
+{
+  if( ch>='a' && ch<='z') ch = (char)(ch - 'a' + 'A');   // hook strupr()s too
+  if( ch>='A' && ch<='Z') return ch - 'A';
+  if( ch>='0' && ch<='9') return 26 + (ch - '0');
+  switch( ch) {
+    case '/': return 36;  case '.': return 37;  case '-': return 38;
+    case ':': return 39;  case '%': return 40;  case '(': return 41;
+    case ')': return 42;  case '+': return 43;  case '\'': return 44;
+    case '~': return 45;  case ',': return 46;  case ';': return 47;
+    case '<': return 48;  case '>': return 49;  case '=': return 50;
+    case '_': return 51;
+    default:  return -1;   // space and anything unknown: blank advance
+  }
+}
+
+// Morton (Z-order) index within an 8x8 tile -- same formula as the
+// wrapper's CTR_MortonIndex (kept local: that one is TU-static there).
+static unsigned CTR_BUI_MortonIndex( unsigned x, unsigned y)
+{
+  return ((x & 1) << 0) | ((y & 1) << 1) | ((x & 2) << 1)
+       | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+}
+
+// Build the font atlas once at driver init: procedural texels in a
+// linear buffer, Morton-swizzled with the wrapper's full row reversal
+// (CTR_SwizzleLevel's convention: PICA tiled row 0 samples at the far
+// end of the t axis, SE sources are top-first), then uploaded through
+// citro3d. C3D_TexLoadImage is a synchronous CPU memcpy into linear
+// texture memory (wrapper patch-14 audit) -- no GX queue entries, no
+// frame required, safe at init.
+static void CTR_BuildFontTexture(void)
+{
+  if( CTR_bFontReady) return;
+  const size_t slTex = (size_t)CTR_FONT_TEX_W * CTR_FONT_TEX_H * 4;
+  UBYTE *pubLin   = (UBYTE*)malloc( slTex);
+  UBYTE *pubStage = (UBYTE*)malloc( slTex);
+  if( pubLin==NULL || pubStage==NULL) {
+    free( pubLin); free( pubStage);
+    CPrintF( TRANS("SAM3DS B21 BAR: font atlas malloc failed -- bar will draw without text\n"));
+    return;
+  }
+  memset( pubLin, 0, slTex);
+  for( INDEX iGlyph=0; iGlyph<52; iGlyph++) {
+    const INDEX iCellX = (iGlyph % 16) * 8, iCellY = (iGlyph / 16) * 8;
+    const char *psz = CTR_apszFont[iGlyph];
+    for( INDEX y=0; y<5; y++) {
+      for( INDEX x=0; x<3; x++) {
+        if( psz[y*3+x]=='#') {
+          memset( pubLin + ((size_t)(iCellY+1+y)*CTR_FONT_TEX_W + (iCellX+1+x))*4, 0xFF, 4);
+        }
+      }
+    }
+  }
+  // swizzle: tile order + full row reversal, mirroring CTR_SwizzleLevel
+  memset( pubStage, 0, slTex);
+  const INDEX ctTilesX = CTR_FONT_TEX_W/8, ctTilesY = CTR_FONT_TEX_H/8;
+  for( INDEX ty=0; ty<ctTilesY; ty++) {
+    for( INDEX tx=0; tx<ctTilesX; tx++) {
+      UBYTE *pubTile = pubStage + ((size_t)ty*ctTilesX + tx) * 256;
+      const INDEX sty = ctTilesY-1 - ty;   // tile rows bottom-up
+      for( INDEX y=0; y<8; y++) {
+        for( INDEX x=0; x<8; x++) {
+          memcpy( pubTile + CTR_BUI_MortonIndex(x, y)*4,
+                  pubLin + ((size_t)(sty*8 + (7-y))*CTR_FONT_TEX_W + (tx*8+x))*4, 4);
+        }
+      }
+    }
+  }
+  if( !C3D_TexInit( &CTR_texFont, CTR_FONT_TEX_W, CTR_FONT_TEX_H, GPU_RGBA8)) {
+    free( pubLin); free( pubStage);
+    CPrintF( TRANS("SAM3DS B21 BAR: font C3D_TexInit failed -- bar will draw without text\n"));
+    return;
+  }
+  C3D_TexSetFilter( &CTR_texFont, GPU_NEAREST, GPU_NEAREST);
+  C3D_TexSetWrap( &CTR_texFont, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+  C3D_TexLoadImage( &CTR_texFont, pubStage, GPU_TEXFACE_2D, 0);
+  C3D_TexFlush( &CTR_texFont);
+  free( pubLin); free( pubStage);
+  CTR_bFontReady = TRUE;
+  CPrintF( TRANS("SAM3DS B21 BAR: font atlas ready (128x32, 45 glyphs)\n"));
+}
+
+// bottom-screen pixel coords (320x240, origin top-left, y down) ->
+// clip space, WITH the framebuffer tilt fold applied (see the Build 20
+// note inside): clipX = 1 - py/120, clipY = 1 - px/160. The uv (0,0)
+// corner stays attached to the pixel-space top-left corner (fX0, fY0).
+static void CTR_BUI_EmitQuad( FLOAT fX0, FLOAT fY0, FLOAT fX1, FLOAT fY1,
+                              FLOAT fU0, FLOAT fV0, FLOAT fU1, FLOAT fV1,
+                              FLOAT fR, FLOAT fG, FLOAT fB, FLOAT fA)
+{
+  if( CTR_ctBUIVtx + 6 > CTR_BUI_MAXVTX) return;
+  // Build 20 (patch 27): the framebuffer tilt fold, same convention as
+  // the wrapper's CTR_UploadMatrices (x' = y, y' = -x on the composed
+  // MVP). Pixel space here is y-down from the panel's top-left over
+  // 320x240; an ortho(0,320,240,0) into GL NDC gives nx = px/160-1,
+  // ny = 1-py/120, and the fold maps that to clip (ny, -nx):
+  //   clipX = 1 - py/120,  clipY = 1 - px/160.
+  // Build 19 emitted (px/160-1, py/120-1) with NO fold -- the missing
+  // transpose is exactly the 90-degree rotation + glyph mirroring in
+  // Nate's Build 19 hardware photo (bar vertical, text running
+  // bottom-to-top mirror-flipped). The fold's Jacobian is negative
+  // (it is a transpose), which reverses winding; the bar draw sets
+  // GPU_CULL_NONE, so the vertex order below is unaffected.
+  const FLOAT fCX0 = 1.0f - fY0/120.0f, fCX1 = 1.0f - fY1/120.0f;
+  const FLOAT fCY0 = 1.0f - fX0/160.0f, fCY1 = 1.0f - fX1/160.0f;
+  // vertex order TL, TR, BR, BL with triangles (0,1,2)(2,3,0) -- the
+  // ORIENT Q1 / TESTQUAD assignment, expanded to a triangle list.
+  static const INDEX aidxEmit[6] = { 0, 1, 2, 2, 3, 0 };
+  CTRBUIVtx avQuad[4];
+  avQuad[0] = (CTRBUIVtx){ fCX0, fCY0, -0.5f,  fU0, fV0, 0, 1,  fR, fG, fB, fA };
+  avQuad[1] = (CTRBUIVtx){ fCX0, fCY1, -0.5f,  fU1, fV0, 0, 1,  fR, fG, fB, fA };
+  avQuad[2] = (CTRBUIVtx){ fCX1, fCY1, -0.5f,  fU1, fV1, 0, 1,  fR, fG, fB, fA };
+  avQuad[3] = (CTRBUIVtx){ fCX1, fCY0, -0.5f,  fU0, fV1, 0, 1,  fR, fG, fB, fA };
+  for( INDEX i=0; i<6; i++) CTR_pBUIVtx[CTR_ctBUIVtx++] = avQuad[aidxEmit[i]];
+}
+
+// one line of mini-font text; returns the pixel width drawn.
+static FLOAT CTR_BUI_EmitText( const char *strText, FLOAT fX, FLOAT fY, FLOAT fScale)
+{
+  const FLOAT fAdv = 4.0f * fScale;          // 3px glyph + 1px gap, scaled
+  FLOAT fPen = fX;
+  for( const char *pch=strText; *pch!='\0'; pch++, fPen+=fAdv) {
+    const INDEX iGlyph = CTR_BUI_GlyphIndex( *pch);
+    if( iGlyph<0) continue;                  // blank advance
+    const FLOAT fU0 = ((iGlyph%16)*8 + 1) / (FLOAT)CTR_FONT_TEX_W;
+    const FLOAT fV0 = ((iGlyph/16)*8 + 1) / (FLOAT)CTR_FONT_TEX_H;
+    const FLOAT fU1 = ((iGlyph%16)*8 + 4) / (FLOAT)CTR_FONT_TEX_W;
+    const FLOAT fV1 = ((iGlyph/16)*8 + 6) / (FLOAT)CTR_FONT_TEX_H;
+    CTR_BUI_EmitQuad( fPen, fY, fPen + 3.0f*fScale, fY + 5.0f*fScale,
+                      fU0, fV0, fU1, fV1,  1, 1, 1, 1);
+  }
+  return fPen - fX;
+}
+
+void CTR_DrawBottomLoading( const char *strDescription, FLOAT fCompleted,
+                            INDEX iDone, INDEX iTotal)
+{
+  if( !CTR_bC3DInit || CTR_pTargetBottom==NULL || CTR_pBUIVtx==NULL) return;
+  // inside the shared frame: open one only if the caller has none
+  // (the loading hook's drawport lock normally opened it already).
+  if( !CTR_bInFrame) CTR_BeginFrame();
+  if( !CTR_bInFrame) return;
+
+  // --- build the vertex list (CPU only, own buffer, no staging) ---
+  CTR_ctBUIVtx = 0;
+  // solid range first: bar border, inner track, per-stage fill.
+  const FLOAT fFrac = (fCompleted<0.0f) ? 0.0f : Clamp( fCompleted, 0.0f, 1.0f);
+  CTR_BUI_EmitQuad( 16, 124, 304, 142,  0,0,0,0,  0.35f, 0.45f, 0.65f, 1);  // border
+  CTR_BUI_EmitQuad( 18, 126, 302, 140,  0,0,0,0,  0.07f, 0.09f, 0.14f, 1);  // track
+  if( fFrac>0.0f) {
+    CTR_BUI_EmitQuad( 18, 126, 18 + 284*fFrac, 140,  0,0,0,0,
+                      0.30f, 0.55f, 1.00f, 1);                              // fill
+  }
+  const INDEX ctSolidVtx = CTR_ctBUIVtx;
+  // glyph range: header, stage label (verbatim), done/total counts.
+  // SAM3DS B21 (patch 28): the counts carry their unit (FILES from
+  // the parallel preload driver, ENTITIES from the WorldIO loops --
+  // CTR_gLoadCounts.iKind, written by whoever publishes the counts)
+  // and the stage percentage sits under the bar, formatted exactly
+  // as the top screen's own bar formats it ("%.0f%%" of the same
+  // per-stage fraction), so the two screens can never disagree.
+  if( CTR_bFontReady) {
+    CTR_BUI_EmitText( "SERIOUS SAM", 16, 48, 3.0f);
+    if( strDescription!=NULL && strDescription[0]!='\0') {
+      CTR_BUI_EmitText( strDescription, 16, 96, 2.0f);
+    }
+    if( iDone>=0 && iTotal>0) {
+      char strCounts[48];
+      const char *strKind = (CTR_gLoadCounts.iKind==1) ? "FILES "
+                          : (CTR_gLoadCounts.iKind==2) ? "ENTITIES " : "";
+      snprintf( strCounts, sizeof(strCounts), "%s%d/%d", strKind,
+                (int)iDone, (int)iTotal);
+      const FLOAT fW = (FLOAT)(strlen( strCounts) - 1) * 8.0f + 6.0f;
+      CTR_BUI_EmitText( strCounts, 304.0f - fW, 96, 2.0f);
+    }
+    if( fCompleted>=0.0f) {
+      char strPerc[16];
+      snprintf( strPerc, sizeof(strPerc), "%.0f%%", fCompleted*100.0f);
+      const FLOAT fW = (FLOAT)(strlen( strPerc) - 1) * 8.0f + 6.0f;
+      CTR_BUI_EmitText( strPerc, 304.0f - fW, 152, 2.0f);
+    }
+  }
+  const INDEX ctTextVtx = CTR_ctBUIVtx - ctSolidVtx;
+  GSPGPU_FlushDataCache( CTR_pBUIVtx, (size_t)CTR_ctBUIVtx * sizeof(CTRBUIVtx));
+
+  // --- draw on the bottom target, inside the shared frame ---
+  C3D_FrameDrawOn( CTR_pTargetBottom);
+  C3D_RenderTargetClear( CTR_pTargetBottom, C3D_CLEAR_ALL, 0x000000FFUL, 0);
+  CTR_GxSubmit( 1);
+
+  // every state item this draw depends on, set explicitly (TESTQUAD set)
+  C3D_CullFace( GPU_CULL_NONE);
+  C3D_DepthTest( false, GPU_ALWAYS,
+                 (GPU_WRITEMASK)(GPU_WRITE_RED|GPU_WRITE_GREEN|GPU_WRITE_BLUE|GPU_WRITE_ALPHA));
+  C3D_AlphaTest( false, GPU_ALWAYS, 0);
+  C3D_Mtx mtxIdent;
+  for( INDEX i=0; i<4; i++) {
+    mtxIdent.r[i].x = (i==0) ? 1.0f : 0.0f;
+    mtxIdent.r[i].y = (i==1) ? 1.0f : 0.0f;
+    mtxIdent.r[i].z = (i==2) ? 1.0f : 0.0f;
+    mtxIdent.r[i].w = (i==3) ? 1.0f : 0.0f;
+  }
+  C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocMVP, &mtxIdent);
+  C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocTexMtx, &mtxIdent);
+  C3D_BufInfo *pBuf = C3D_GetBufInfo();
+  BufInfo_Init( pBuf);
+  BufInfo_Add( pBuf, CTR_pBUIVtx, sizeof(CTRBUIVtx), 3, 0x210);
+
+  C3D_TexEnv env;
+  // solid range: vertex colour only
+  C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+  C3D_TexEnvInit( &env);
+  C3D_TexEnvSrc( &env, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+  C3D_TexEnvFunc( &env, C3D_Both, GPU_REPLACE);
+  C3D_SetTexEnv( 0, &env);
+  if( ctSolidVtx>0) {
+    C3D_DrawArrays( GPU_TRIANGLES, 0, ctSolidVtx);
+    CTR_GxBookDraw(); CTR_GxSubmit( 1);
+  }
+  // glyph range: font atlas modulated by vertex colour (white)
+  if( ctTextVtx>0) {
+    C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD,
+                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+    C3D_TexBind( 0, &CTR_texFont);
+    C3D_TexEnvInit( &env);
+    C3D_TexEnvSrc( &env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc( &env, C3D_Both, GPU_MODULATE);
+    C3D_SetTexEnv( 0, &env);
+    C3D_DrawArrays( GPU_TRIANGLES, ctSolidVtx, ctTextVtx);
+    CTR_GxBookDraw(); CTR_GxSubmit( 1);
+  }
+
+  // MANDATORY restore: the rest of this frame belongs to the top screen.
+  C3D_FrameDrawOn( CTR_pTarget);
+}
+
+/* ---- bottom-screen UI primitives (SAM3DS TOUCHKB lane) --------------- */
+// The bar's machinery, opened up for the touch keyboard/mouse overlay.
+// Same buffer, same font, same flush discipline as
+// CTR_DrawBottomLoading above (whose code path is deliberately NOT
+// refactored -- it is hardware-proven). Two ranges in the one buffer:
+// quads first, then text; CTR_BottomUIEnd draws them exactly like the
+// bar does. State: bBUIOpen brackets a Begin/End pair; ctBUISolid
+// splits the ranges.
+static BOOL  CTR_bBUIOpen  = FALSE;
+static INDEX CTR_ctBUISolid = 0;
+static BOOL  CTR_bBUITextPhase = FALSE;
+
+void CTR_BottomUIBegin( void)
+{
+  if( CTR_bBUIOpen) return;
+  if( !CTR_bC3DInit || CTR_pTargetBottom==NULL || CTR_pBUIVtx==NULL) return;
+  if( !CTR_bInFrame) CTR_BeginFrame();
+  if( !CTR_bInFrame) return;
+  CTR_ctBUIVtx = 0;
+  CTR_ctBUISolid = 0;
+  CTR_bBUITextPhase = FALSE;
+  CTR_bBUIOpen = TRUE;
+}
+
+void CTR_BottomUIQuad( FLOAT fX0, FLOAT fY0, FLOAT fX1, FLOAT fY1,
+                       FLOAT fR, FLOAT fG, FLOAT fB, FLOAT fA)
+{
+  if( !CTR_bBUIOpen || CTR_bBUITextPhase) return;   // quads precede text
+  CTR_BUI_EmitQuad( fX0, fY0, fX1, fY1,  0, 0, 0, 0,  fR, fG, fB, fA);
+}
+
+void CTR_BottomUIText( const char *strText, FLOAT fX, FLOAT fY, FLOAT fScale)
+{
+  if( !CTR_bBUIOpen || !CTR_bFontReady || strText==NULL) return;
+  if( !CTR_bBUITextPhase) {
+    CTR_bBUITextPhase = TRUE;
+    CTR_ctBUISolid = CTR_ctBUIVtx;   // solid range ends here
+  }
+  CTR_BUI_EmitText( strText, fX, fY, fScale);
+}
+
+void CTR_BottomUIEnd( void)
+{
+  if( !CTR_bBUIOpen) return;
+  CTR_bBUIOpen = FALSE;
+  if( !CTR_bBUITextPhase) CTR_ctBUISolid = CTR_ctBUIVtx;
+  const INDEX ctSolidVtx = CTR_ctBUISolid;
+  const INDEX ctTextVtx  = CTR_ctBUIVtx - ctSolidVtx;
+  GSPGPU_FlushDataCache( CTR_pBUIVtx, (size_t)CTR_ctBUIVtx * sizeof(CTRBUIVtx));
+
+  // draw on the bottom target, inside the shared frame (bar discipline)
+  C3D_FrameDrawOn( CTR_pTargetBottom);
+  C3D_RenderTargetClear( CTR_pTargetBottom, C3D_CLEAR_ALL, 0x000000FFUL, 0);
+  CTR_GxSubmit( 1);
+
+  C3D_CullFace( GPU_CULL_NONE);
+  C3D_DepthTest( false, GPU_ALWAYS,
+                 (GPU_WRITEMASK)(GPU_WRITE_RED|GPU_WRITE_GREEN|GPU_WRITE_BLUE|GPU_WRITE_ALPHA));
+  C3D_AlphaTest( false, GPU_ALWAYS, 0);
+  C3D_Mtx mtxIdent;
+  for( INDEX i=0; i<4; i++) {
+    mtxIdent.r[i].x = (i==0) ? 1.0f : 0.0f;
+    mtxIdent.r[i].y = (i==1) ? 1.0f : 0.0f;
+    mtxIdent.r[i].z = (i==2) ? 1.0f : 0.0f;
+    mtxIdent.r[i].w = (i==3) ? 1.0f : 0.0f;
+  }
+  C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocMVP, &mtxIdent);
+  C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocTexMtx, &mtxIdent);
+  C3D_BufInfo *pBuf = C3D_GetBufInfo();
+  BufInfo_Init( pBuf);
+  BufInfo_Add( pBuf, CTR_pBUIVtx, sizeof(CTRBUIVtx), 3, 0x210);
+
+  C3D_TexEnv env;
+  // solid range: vertex colour only
+  C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+  C3D_TexEnvInit( &env);
+  C3D_TexEnvSrc( &env, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+  C3D_TexEnvFunc( &env, C3D_Both, GPU_REPLACE);
+  C3D_SetTexEnv( 0, &env);
+  if( ctSolidVtx>0) {
+    C3D_DrawArrays( GPU_TRIANGLES, 0, ctSolidVtx);
+    CTR_GxBookDraw(); CTR_GxSubmit( 1);
+  }
+  // glyph range: font atlas modulated by vertex colour (white)
+  if( ctTextVtx>0) {
+    C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD,
+                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+    C3D_TexBind( 0, &CTR_texFont);
+    C3D_TexEnvInit( &env);
+    C3D_TexEnvSrc( &env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc( &env, C3D_Both, GPU_MODULATE);
+    C3D_SetTexEnv( 0, &env);
+    C3D_DrawArrays( GPU_TRIANGLES, ctSolidVtx, ctTextVtx);
+    CTR_GxBookDraw(); CTR_GxSubmit( 1);
+  }
+
+  // MANDATORY restore: the rest of this frame belongs to the top screen.
+  C3D_FrameDrawOn( CTR_pTarget);
+}
+
+// SAM3DS B21 (patch 28): one transition checkpoint (see Gfx_CTR.h).
+// The fraction is a checkpoint count -- stage iStage of iStages
+// boot stages -- drawn with the same panel as the load bar. When
+// no frame is open (the boot checkpoints have no rendering loop),
+// the panel is presented in a frame of its own; the presented
+// frame then stays on the bottom screen until the next stage (or
+// the game's first frame) replaces it, which is exactly the
+// feedback the select -> game stretch was missing.
+void CTR_DrawBottomTransition( const char *strStage, INDEX iStage, INDEX iStages)
+{
+  if( !CTR_bC3DInit || CTR_pTargetBottom==NULL || CTR_pBUIVtx==NULL) return;
+  const BOOL bWasInFrame = CTR_bInFrame;
+  const FLOAT fFrac = (iStages>0)
+    ? Clamp( (FLOAT)iStage/(FLOAT)iStages, 0.0f, 1.0f) : -1.0f;
+  CTR_DrawBottomLoading( strStage, fFrac, -1, -1);
+  if( !bWasInFrame && CTR_bInFrame) CTR_EndFrame();
+}
+
+/* ---- hardware clears (CDrawPort CTR arms) ---------------------------- */
+void CTR_ClearColor( COLOR col)
+{
+  if( CTR_pTarget==NULL) return;
+  // a clear can arrive just after SwapBuffers (its tail Fill) -- that
+  // paints the NEXT frame's buffer in GL terms, so open the frame first
+  if( !CTR_bInFrame) CTR_BeginFrame();
+  if( !CTR_bInFrame) return;
+  CTR_GxBudgetCheck( "clearcolor");
+  if( !CTR_bInFrame) return;
+  UBYTE ubR, ubG, ubB;
+  ColorToRGB( col, ubR, ubG, ubB);
+  const UBYTE ubA = (UBYTE)((col&CT_AMASK)>>CT_ASHIFT);
+  // citro3d clear colour word is R<<24 | G<<16 | B<<8 | A.
+  const ULONG ulClear = (ULONG(ubR)<<24) | (ULONG(ubG)<<16) | (ULONG(ubB)<<8) | ULONG(ubA);
+  C3D_RenderTargetClear( CTR_pTarget, C3D_CLEAR_COLOR, ulClear, 0);
+  CTR_GxSubmit( 1);
+}
+
+void CTR_ClearDepth( FLOAT fDepth)
+{
+  if( CTR_pTarget==NULL) return;
+  if( !CTR_bInFrame) CTR_BeginFrame();
+  if( !CTR_bInFrame) return;
+  CTR_GxBudgetCheck( "cleardepth");
+  if( !CTR_bInFrame) return;
+  // GL depth 1.0 (far) -> HW 0; GL 0.0 (near) -> HW 0xFFFFFF.
+  const ULONG ulDepth = (ULONG)((1.0f - Clamp( fDepth, 0.0f, 1.0f)) * 16777215.0f);
+  C3D_RenderTargetClear( CTR_pTarget, C3D_CLEAR_DEPTH, 0, ulDepth);
+  CTR_GxSubmit( 1);
+}
+
+/* ---- driver entry points --------------------------------------------- */
+BOOL CGfxLibrary::InitDriver_CTR(void)
+{
+  if( CTR_bC3DInit) return TRUE;
+
+  // SDL's n3ds video backend already ran gfxInitDefault(); if citro3d
+  // cannot init on top of that, take ownership of GFX ourselves.
+  // Build 18 (patch 24): command buffer raised 0x40000 -> 0x100000
+  // bytes (256K words) as HEADROOM ONLY -- it moves the
+  // GPUCMD_AddInternal cliff ~4x for 768 KB of linear heap, but the
+  // actual fix is the CTR_GxBudgetCheck high-water FrameSplit above:
+  // any fixed size loses to a big enough un-split burst.
+  if( !C3D_Init( 0x100000)) {
+    gfxInitDefault();
+    CTR_bOwnsGfx = TRUE;
+    if( !C3D_Init( 0x100000)) {
+      CPrintF( TRANS("SAM3DS CTR: C3D_Init failed!\n"));
+      return FALSE;
+    }
+  }
+
+  // top-screen target: citro3d takes (height, width) -- the framebuffer
+  // is physically 240x400 and the display transfer rotates it out.
+  CTR_pTarget = C3D_RenderTargetCreate( 240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+  if( CTR_pTarget==NULL) {
+    CPrintF( TRANS("SAM3DS CTR: C3D_RenderTargetCreate failed!\n"));
+    C3D_Fini();
+    return FALSE;
+  }
+  C3D_RenderTargetSetOutput( CTR_pTarget, GFX_TOP, GFX_LEFT, CTR_DISPLAY_TRANSFER_FLAGS);
+
+  // Build 19 lane BAR: bottom-screen target (240 wide x 320 tall in
+  // citro3d's (height, width) order, same as the top target). Cost:
+  // 240*320*4 colour + 240*320*4 depth24/stencil8 = 614,400 bytes
+  // (~600 KiB) of VRAM/linear heap. NON-fatal if it fails: the bar is
+  // disabled and the top screen is unaffected.
+  CTR_pTargetBottom = C3D_RenderTargetCreate( 240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+  if( CTR_pTargetBottom!=NULL) {
+    C3D_RenderTargetSetOutput( CTR_pTargetBottom, GFX_BOTTOM, GFX_LEFT, CTR_DISPLAY_TRANSFER_FLAGS);
+  } else {
+    CPrintF( TRANS("SAM3DS B21 BAR: bottom render target creation failed -- loading bar disabled\n"));
+  }
+
+  // the one vertex shader
+  CTR_pDvlb = DVLB_ParseFile( (u32*)sam_vshader_shbin, sam_vshader_shbin_size);
+  if( CTR_pDvlb==NULL) {
+    CPrintF( TRANS("SAM3DS CTR: DVLB_ParseFile failed!\n"));
+    C3D_RenderTargetDelete( CTR_pTarget); CTR_pTarget = NULL;
+    C3D_Fini();
+    return FALSE;
+  }
+  shaderProgramInit( &CTR_ShaderProg);
+  shaderProgramSetVsh( &CTR_ShaderProg, &CTR_pDvlb->DVLE[0]);
+  C3D_BindProgram( &CTR_ShaderProg);
+  CTR_iLocMVP    = shaderInstanceGetUniformLocation( CTR_ShaderProg.vertexShader, "mvp");
+  CTR_iLocTexMtx = shaderInstanceGetUniformLocation( CTR_ShaderProg.vertexShader, "texmtx");
+  if( CTR_iLocMVP<0 || CTR_iLocTexMtx<0) {
+    CPrintF( TRANS("SAM3DS CTR: shader uniform lookup failed (mvp=%d texmtx=%d)!\n"),
+             CTR_iLocMVP, CTR_iLocTexMtx);
+    return FALSE;
+  }
+
+  // vertex attribute layout (must match sam_vshader.v.pica + staging):
+  //   v0 = position float3, v1 = texcoord float4, v2 = colour float4
+  C3D_AttrInfo *pAttrInfo = C3D_GetAttrInfo();
+  AttrInfo_Init( pAttrInfo);
+  AttrInfo_AddLoader( pAttrInfo, 0, GPU_FLOAT, 3);
+  AttrInfo_AddLoader( pAttrInfo, 1, GPU_FLOAT, 4);
+  AttrInfo_AddLoader( pAttrInfo, 2, GPU_FLOAT, 4);
+
+  // TEV stages 1..5: passthrough. Stage 0 is programmed per draw.
+  for( INDEX iStage=1; iStage<6; iStage++) {
+    C3D_TexEnv env;
+    C3D_TexEnvInit( &env);
+    C3D_TexEnvSrc( &env, C3D_Both, GPU_PREVIOUS, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc( &env, C3D_Both, GPU_REPLACE);
+    C3D_SetTexEnv( iStage, &env);
+  }
+
+  // capability report (mirrors what InitContext_OGL publishes)
+  gl_ctTextureUnits     = 1;   // single-texture path for Build 3 (design doc)
+  gl_ctRealTextureUnits = 1;
+  gl_pixMaxTextureDimension = 2048;
+  gl_iMaxTextureAnisotropy  = 1;
+  gl_fMaxTextureLODBias     = 0.0f;
+  gl_iMaxTessellationLevel  = 0;
+  gl_iCurrentDepth = 24;
+  if( gl_gaAPI[GAT_CTR].ga_ctAdapters>0) {
+    CDisplayAdapter &da = gl_gaAPI[GAT_CTR].ga_adaAdapter[0];
+    da.da_strVendor   = "Nintendo";
+    da.da_strRenderer = "PICA200 (citro3d)";
+    da.da_strVersion  = "GAT_CTR 1";
+  }
+
+  // reset wrapper state to the same defaults InitContext_OGL establishes
+  for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) {
+    GFX_abTexture[iUnit] = FALSE;
+    GFX_iTexModulation[iUnit] = 1;
+  }
+  GFX_iActiveTexUnit = 0;
+  GFX_abTexture[0]   = TRUE;
+  GFX_bDithering     = TRUE;
+  GFX_bBlending      = FALSE;
+  GFX_bDepthTest     = FALSE;
+  GFX_bAlphaTest     = FALSE;
+  GFX_bClipPlane     = FALSE;
+  GFX_eCullFace      = GFX_NONE;
+  GFX_bFrontFace     = TRUE;   // CCW
+  GFX_bDepthWrite    = FALSE;
+  GFX_eDepthFunc     = GFX_LESS_EQUAL;
+  GFX_eBlendSrc      = GFX_ONE;
+  GFX_eBlendDst      = GFX_ONE;
+  GFX_fMinDepthRange = 0.0f;
+  GFX_fMaxDepthRange = 1.0f;
+  GFX_bColorArray    = FALSE;
+  GFX_bTruform       = FALSE;
+  GFX_bClipping      = TRUE;
+  GFX_bViewMatrix    = TRUE;
+  GFX_fLastL = GFX_fLastR = GFX_fLastT = GFX_fLastB = GFX_fLastN = GFX_fLastF = 0;
+  // patch 16 (Build 10): the wrapper backend's own matrix defaults --
+  // per-unit texture matrices to IDENTITY (GL's default; the engine
+  // only ever sets one for terrain). Through Build 9 they stayed at
+  // their static zero value and degenerated every textured draw's UVs
+  // in the shader's projective divide (crash-analysis-build9.md).
+  CTR_InitMatrixState();
+
+  // Build 19 lane BAR: the bar's dedicated vertex buffer (one-time
+  // linearAlloc, ~45 KB) + generated font atlas. Deliberately NOT the
+  // wrapper's staging ring -- see the lane BAR block comment above
+  // CTR_DrawBottomLoading for why that is load-bearing.
+  if( CTR_pTargetBottom!=NULL) {
+    CTR_pBUIVtx = (CTRBUIVtx*)linearAlloc( sizeof(CTRBUIVtx) * CTR_BUI_MAXVTX);
+    if( CTR_pBUIVtx==NULL) {
+      CPrintF( TRANS("SAM3DS B21 BAR: vertex buffer allocation failed -- loading bar disabled\n"));
+    } else {
+      CTR_BuildFontTexture();
+    }
+  }
+
+  CTR_bC3DInit = TRUE;
+  // SAM3DS B31 (patch 38): start the witness sampler. Driver init
+  // precedes every world load, so the sampler spans loads,
+  // cinematics and gameplay; EndDriver_CTR joins it. No-op in a
+  // stripped build (Witness_CTR.h).
+  Sam3DSWitnessInit();
+  // Build 19 (lane LOAD deferred seam): gfx-init LOADTIMER mark at
+  // the end of successful CTR driver init (helper in Memory.cpp).
+  {
+    extern void Sam3DSLoadMark( const char *strStage );
+    Sam3DSLoadMark("gfx-init");
+  }
+  CPrintF( TRANS("\n* CTR context created: *-----------------------------------\n"));
+  CPrintF( TRANS("  (Nintendo, PICA200 (citro3d), GAT_CTR 1)\n\n"));
+  return TRUE;
+}
+
+/* Build 19 class-44 fold-in: exit-kind flag (see Gfx_CTR.h).
+ * All EXIT lines below go through CPrintF, whose console path
+ * fflushes the log file on EVERY line (Engine/Base/Console.cpp,
+ * CConsole::PutString) -- flushed at print time by construction,
+ * which is what an exit witness needs. */
+static BOOL CTR_bExitParked = FALSE;
+void CTR_SetExitParked( BOOL bParked) { CTR_bExitParked = bParked; }
+BOOL CTR_ExitParked(void) { return CTR_bExitParked; }
+
+void CGfxLibrary::EndDriver_CTR(void)
+{
+  if( !CTR_bC3DInit) return;
+  // SAM3DS B31 (patch 38): stop the witness sampler FIRST, on both
+  // exit paths -- joining it is always safe (it touches no GPU
+  // state), and on the voluntary path its W31END line + fclose are
+  // the witness's own clean close.
+  Sam3DSWitnessShutdown();
+  if( CTR_bExitParked) {
+    /* PARKED exit (HOME/APT): GSP event delivery is starved by
+     * the exit itself, so every library teardown wait below is
+     * unbounded (audit-class44.md section 0: RenderTargetDelete
+     * and C3D_Fini both end in gxCmdQueueWait(-1); gfxExit waits
+     * on VBlank0). Skip S1-S3 whole, one flushed line per skip;
+     * free only CPU-side state; the process exit reclaims the
+     * GPU state. */
+    CPrintF( TRANS("SAM3DS B21 EXIT: parked teardown -- skipping GPU library waits (class 44)\n"));
+    CPrintF( TRANS("SAM3DS B21 EXIT: SKIPPED CTR_EndFrame (parked)\n"));
+    CTR_ShutdownBackendCPUSide();   // staging ring + texture structs only, no C3D_TexDelete
+    if( CTR_pTarget!=NULL) {
+      CPrintF( TRANS("SAM3DS B21 EXIT: SKIPPED C3D_RenderTargetDelete top (parked)\n"));
+      CTR_pTarget = NULL;
+    }
+    if( CTR_pTargetBottom!=NULL) {
+      CPrintF( TRANS("SAM3DS B21 EXIT: SKIPPED C3D_RenderTargetDelete bottom (parked)\n"));
+      CTR_pTargetBottom = NULL;
+    }
+    if( CTR_bFontReady) {
+      CPrintF( TRANS("SAM3DS B21 EXIT: SKIPPED C3D_TexDelete font (parked)\n"));
+      CTR_bFontReady = FALSE;
+    }
+    if( CTR_pBUIVtx!=NULL) {
+      linearFree( CTR_pBUIVtx);
+      CTR_pBUIVtx = NULL;
+    }
+    if( CTR_pDvlb!=NULL) {
+      DVLB_Free( CTR_pDvlb);
+      CTR_pDvlb = NULL;
+    }
+    CPrintF( TRANS("SAM3DS B21 EXIT: SKIPPED C3D_Fini (parked)\n"));
+    CTR_bC3DInit = FALSE;
+    if( CTR_bOwnsGfx) {
+      CPrintF( TRANS("SAM3DS B21 EXIT: SKIPPED gfxExit (parked)\n"));
+      CTR_bOwnsGfx = FALSE;
+    }
+    CPrintF( TRANS("SAM3DS B21 EXIT: parked teardown done\n"));
+    return;
+  }
+  /* UNPARKED (voluntary) exit: full teardown, bracketed with
+   * flushed lines so a hang at any step names that step. */
+  CPrintF( TRANS("SAM3DS B21 EXIT: teardown begin (voluntary)\n"));
+  CTR_EndFrame();
+  CTR_ShutdownBackend();   // free textures + staging ring while C3D lives
+  if( CTR_pTarget!=NULL) {
+    C3D_RenderTargetDelete( CTR_pTarget);
+    CTR_pTarget = NULL;
+  }
+  // Build 19 lane BAR: bottom target + bar resources, beside the top's.
+  if( CTR_pTargetBottom!=NULL) {
+    C3D_RenderTargetDelete( CTR_pTargetBottom);
+    CTR_pTargetBottom = NULL;
+  }
+  if( CTR_bFontReady) {
+    C3D_TexDelete( &CTR_texFont);
+    CTR_bFontReady = FALSE;
+  }
+  if( CTR_pBUIVtx!=NULL) {
+    linearFree( CTR_pBUIVtx);
+    CTR_pBUIVtx = NULL;
+  }
+  if( CTR_pDvlb!=NULL) {
+    DVLB_Free( CTR_pDvlb);
+    CTR_pDvlb = NULL;
+  }
+  C3D_Fini();
+  CTR_bC3DInit = FALSE;
+  if( CTR_bOwnsGfx) {
+    gfxExit();
+    CTR_bOwnsGfx = FALSE;
+  }
+  CPrintF( TRANS("SAM3DS B21 EXIT: teardown done\n"));
+}
+
+// prepare current viewport for rendering thru CTR (mirrors
+// SetCurrentViewport_OGL's structure)
+BOOL CGfxLibrary::SetCurrentViewport_CTR( CViewPort *pvp)
+{
+  // if must init entire backend
+  if( gl_ulFlags & GLF_INITONNEXTWINDOW)
+  {
+    gl_ulFlags &= ~GLF_INITONNEXTWINDOW;
+    // reopen window
+    pvp->CloseCanvas();
+    pvp->OpenCanvas();
+    // init now
+    gl_pvpActive = pvp; // remember as current viewport (before init)
+    if( !InitDriver_CTR()) return FALSE;
+    gl_ulFlags |= GLF_HASACCELERATION;
+    pvp->vp_ctDisplayChanges = gl_ctDriverChanges;
+    CTR_BeginFrame();
+    return TRUE;
+  }
+
+  // if window was not set for this driver
+  if( pvp->vp_ctDisplayChanges<gl_ctDriverChanges)
+  {
+    // reopen window
+    pvp->CloseCanvas();
+    pvp->OpenCanvas();
+    pvp->vp_ctDisplayChanges = gl_ctDriverChanges;
+  }
+
+  // remember as current window and make sure a frame is open
+  gl_pvpActive = pvp;
+  CTR_BeginFrame();
+  return TRUE;
+}
+
+#endif // PLATFORM_3DS
