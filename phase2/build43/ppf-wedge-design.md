@@ -1,0 +1,46 @@
+# SERIOUS SAM — Build 43 design: the park is a wedged transfer engine, not a lost event
+
+**Input:** B42 hardware logs (`build42.log` 2,745 lines, `build42-witness.log` 993 lines, `boot.log`), the B42 HEAL receipts, B35/B36 records, citro3d `renderqueue.c`, libctru `gxqueue.c`/`gspgpu.c`.
+**Status:** source only (patch 50). Not compiled, not gated, not run.
+
+## 1. What B42 proved
+
+- F1 fired: 3 heal DMAs, `rc=0` each, `pend=1->1`, so no counted event ever arrived.
+- The stuck entry is `type=3 args=14761c00,147bf800,00f00190,00f00190,00000008`: a **display transfer**, 400×240 in and out, **flags = 0x8 = `GX_TRANSFER_RAW_COPY(1)`**, RGBA8→RGBA8, both addresses in linear FCRAM (0x14…), not framebuffers.
+
+## 2. Answering the brief's question: the GSP event thread and ring are alive
+
+`vbt`/`vbb` are `C3D_FrameCounter(0/1)`. They are bumped only by citro3d's `onVBlank0/1` callbacks, which run **in `gspEventThreadMain`, after `popInterrupt()` takes a VBlank event out of the same 52-slot shared ring** that PPF and DMA events use. B42: `vbt` 590 → 22,788 over ~371 s, which is 59.8/s for the whole park. So for the entire session the event thread was running and the ring head was advancing. **A wedged ring head is falsified by data already in hand.** The PPF and DMA events were never *posted*, which means the commands never completed.
+
+## 3. Conviction: the stuck command is the colour probe's known-answer raw copy
+
+That exact call shape exists in one place in the tree: `Sam3DSColourKnownAnswer()` arm (1), `C3D_SyncDisplayTransfer(pSrc, GX_BUFFER_DIM(400,240), pDst, GX_BUFFER_DIM(400,240), RAW_COPY(1)|RGBA8→RGBA8)`, with both buffers `linearAlloc`'d. It runs on the shot thread immediately after colourB (`Sam3DSWitnessColourRun`). The log fits:
+
+- `W31XF class=colourA pend=0->0` and `colourB pend=0->0` both printed. **`colourK1` never printed its after-line** (`Sam3DSShotXferNote(..., FALSE)`), and `W31COLOURK` is absent from B41 and B42. The shot thread entered K1 and never came back: it is parked in `gspWaitForPPF()` (renderqueue.c `C3D_SyncDisplayTransfer` out-of-frame path).
+- The next sample (~4.7 s later) is `gxq=1/32` for the rest of the run, in both B41 and B42.
+- **Why B39 to B42 and not earlier:** K1 was added in B36 (patch 43 C2 "B″"), but on B36's hardware run the colour arms never got a settled queue, so they never ran (verdict B36 §: "No W31COLOURB lines"). From B39/B40 on, the probe fires at gfx-init on a settled queue, so K1 runs on every boot, and every boot since has parked before frame one.
+- **History repeating:** B35's RAW_COPY arm returned an all-zero buffer on hardware ("the transfer never landed"), and B35 then parked with `gxpend=1/32 lsub=disp`. Patch 43 ruled "**The RAW_COPY arm is REMOVED, not retried**", and then B″ reintroduced the same flags as a "known-answer" check.
+
+**Mechanism (inference, stated as such):** flag bit 3 switches the transfer engine into TextureCopy mode, which takes its byte count and gap from the TextureCopy size/gap registers. GX command 4 (`GX_TextureCopy`) programs those registers; command 3 (`GX_DisplayTransfer`) carries no size field (gx.c: args are in/out/indim/outdim/flags only). So K1 runs TextureCopy with whatever size the register holds. B35 shows that it produces nothing, and B39 to B42 show it never signals PPF. The hardware-register detail is from 3DS documentation, not from source on disk. **The conviction does not depend on it:** the stuck entry is K1's, byte for byte.
+
+**Why the heal DMAs vanished:** `gspSubmitGxCommand` only appends to the process's 15-slot command buffer in GSP shared memory and returns 0 (accepted, not executed). The GSP module works through that buffer in order. With the PPF transfer never finishing, nothing behind it starts, so the DMA never ran and no DMA event was ever posted. `rc=0` plus no event fits exactly.
+
+## 4. Route: (b) prevention, by removing the submitter
+
+Recovery would mean resetting a hung transfer engine from userland (writing GPU registers through `GSPGPU_WriteHWRegs`). Doing that under a GSP module that believes a command is in flight is not something I can argue safe from source. The command is a diagnostic that, in patch 43's own words, "nothing depends on". **Remove the call.** Once K1 is removed, the only remaining shot-thread transfers are colourA/colourB (PPF, `RAW_COPY(0)`), which retired cleanly on four hardware boots (`pend=0->0`). No other `RAW_COPY(1)` exists in the tree (grep-verified).
+
+## 5. Safety
+
+The change removes one call. Nothing reads its result, and the function stays compiled but unused (`__attribute__((unused))`). The B41 gate and B42 heal stay in as fallbacks; on a healthy boot neither prints.
+
+## 6. Named falsifiers (`build43.log` / witness)
+
+- **G1 (design wrong):** any `B41 FIRSTBEGIN ... not settled` or `B42 HEAL` line on a TFE boot. Something else still leaves the queue short before frame one.
+- **G2:** a `B42 HEAL` stuck entry that is *not* type 3 with flags 0x8 names a different culprit; read its type and args.
+- **G3 (the win):** `engframes>0`, `frames>0`, and the menu on Nate's screen. Anything after that, such as the world texture question, the registry, or the HUD, becomes reachable for the first time since B38.
+- Witness: colourA/colourB `W31XF` lines present, **no** `colourK` lines.
+
+## 7. Knowledge-spend
+
+**Spends:** B42 HEAL receipts (stuck-entry type and args), vblank counters as event-thread liveness, B35 arm-B zero result, patch 43's removal ruling, B36's never-ran record.
+**Not touched:** the B41 gate and B42 heal (kept as fallbacks), colourA/B arms, the B35 park-probe Add+Run defect (documented in the B42 design, still unarmed), the world fetch-span question, and every held item in patch 48's register.
