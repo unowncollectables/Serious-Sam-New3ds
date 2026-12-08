@@ -62,14 +62,18 @@ The guard (`Sam3DSWitnessWaitFrameClosed` then the transfer) is check-then-act, 
 
 **Why the heap would differ (inference; the new receipt settles it):**
 - The port does not set `__ctru_heap_size` or `__ctru_linear_heap_size`, so libctru's `__system_allocateHeaps` auto-splits whatever the process was granted.
-- **Under the CIA's 178 MB grant** (RSF `SystemModeExt: 178MB`), the split works out to app heap capped at 96 MiB and the excess spilled to linear, which is **about 84 MB linear**.
+- **Under the CIA's 178 MB grant** (RSF `SystemModeExt: 178MB`), the split works out to app heap capped at 96 MiB and the excess spilled to linear, which is **about 75 MB linear (≈ remaining − 96 MiB)**.
 - **The Azahar gate boots the `.3dsx`** (`azahar-visual-gate.sh --rom …3dsx`; the research doc already notes a .3dsx "inherits its host's mode"). Under a default 64 MB application grant the same code gives 24→32 MB, so **about 32 MB linear**.
-- Every texture is RGBA8 with a full mip chain, all from linear. 32 MB runs out mid-level; 84 MB may not.
+- Every texture is RGBA8 with a full mip chain, all from linear. 32 MB runs out mid-level. The gate log's failed requests total about 34 MB, which fits inside the extra ~43 MB the CIA gets.
 - This fits the timeline: B38's TSFIX stopped textures being stripped to 1×1, which multiplied texture memory, and the world went from 1×1 average-colour flat to allocation-failure flat.
+
+**Verified from Azahar source** (`src/core/loader/loader.h`, `LoadKernelMemoryMode`): a loader with no exheader (the .3dsx loader has no override) returns `MemoryMode::Dev1` = 96 MB app memory, with New-3DS caps `Legacy`. The CIA's NCCH exheader carries the 178 MB `NewDev1` grant. Nate boots the CIA.
+
+**Gate fix landed:** `tools/azahar-visual-gate.sh` now takes `--rom <.cia>`. It installs the CIA into the run's emulated SD, boots the installed NCCH content (so the exheader memory mode applies), and forces `is_new_3ds=true`. A `.3dsx` boot prints a warning that its in-world frames are not evidence. Untested here (no Azahar in this environment). If Azahar refuses to boot the `.app` path, boot the installed title from Azahar's game list instead.
 
 **Receipt (cheap, no hardware needed to read):** `SAM3DS B43 MEM heap=… linear=… linfree=… vramfree=…` at gfx-init, and `SAM3DS B43 MEMFAIL linear=… linfree=…` on the first 4 `TexInit` failures.
 
-**Falsifier M1:** the gate's MEM line shows linear ≈ 84 MB (same as the CIA should). The memory-mode explanation is then dead, and the failures are real exhaustion or fragmentation that will also hit hardware.
+**Falsifier M1:** the gate's MEM line shows linear ≈ 75 MB (same as the CIA should). The memory-mode explanation is then dead, and the failures are real exhaustion or fragmentation that will also hit hardware.
 **If M1 does not fire** (gate linear ≈ 32 MB): the gate should boot the CIA's memory mode, not the bare .3dsx, before any world verdict. Separately, the hardware run's MEM and MEMFAIL lines tell whether the CIA has headroom.
 
 ## 7. Knowledge-spend

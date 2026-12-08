@@ -2,7 +2,7 @@
 
 **Before the console:** build the CIA, then run the Azahar gate. In the gate's engine log, read the `SAM3DS B43 MEM` line:
 - `linear` near 32 MB means the gate runs under the .3dsx's small grant, so its flat-world frames say nothing about hardware (design §6d).
-- `linear` near 84 MB kills that explanation (falsifier M1).
+- `linear` near 75 MB kills that explanation (falsifier M1).
 
 **On the console (one run, as always):**
 1. Boot, pick TFE in the selector. **Look:** does the main menu appear on the top screen? (B39–B42 never got past the select screen.)
