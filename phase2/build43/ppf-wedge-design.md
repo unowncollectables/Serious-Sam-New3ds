@@ -56,6 +56,22 @@ The guard (`Sam3DSWitnessWaitFrameClosed` then the transfer) is check-then-act, 
 
 `Sam3DSWitnessParkProbe` fires from the sampler thread when the engine dwells 2 s or more, which happens during loads and long ticks. It calls `gxCmdQueueAdd`+`gxCmdQueueRun` on citro3d's queue, which makes the sampler a third GX submitter racing the main thread. On B36 hardware it showed up as `pend=3->4 outcome=added` in the terminal park. It also cannot heal anything (B42 design §2.3). Its call site is now `if( FALSE && ...)`, so it never fires. The W31SLOT census it printed goes with it.
 
+## 6d. Item 4: the flat world may be a gate memory-mode artefact (memory receipt added)
+
+**Observation:** the B41 gate log has **159 `C3D_TexInit ... failed` lines**, nearly all during the world load, including large world textures: 4×512×512×1, 3×512×512×7, 35×256×512, 12×256×256×6, 66×64×64×4. A texture whose `TexInit` fails stays `bAllocated=FALSE`, and `CTR_EmitState` then draws it **untextured** (`bTextured` false: primary colour only), which is a flat per-polygon slab. B40's conviction log saw the same failures (19 of 48 SHDCENS shadow rows, ~147 per run) and set them aside as "emulated linear-heap exhaustion".
+
+**Why the heap would differ (inference; the new receipt settles it):**
+- The port does not set `__ctru_heap_size` or `__ctru_linear_heap_size`, so libctru's `__system_allocateHeaps` auto-splits whatever the process was granted.
+- **Under the CIA's 178 MB grant** (RSF `SystemModeExt: 178MB`), the split works out to app heap capped at 96 MiB and the excess spilled to linear, which is **about 84 MB linear**.
+- **The Azahar gate boots the `.3dsx`** (`azahar-visual-gate.sh --rom …3dsx`; the research doc already notes a .3dsx "inherits its host's mode"). Under a default 64 MB application grant the same code gives 24→32 MB, so **about 32 MB linear**.
+- Every texture is RGBA8 with a full mip chain, all from linear. 32 MB runs out mid-level; 84 MB may not.
+- This fits the timeline: B38's TSFIX stopped textures being stripped to 1×1, which multiplied texture memory, and the world went from 1×1 average-colour flat to allocation-failure flat.
+
+**Receipt (cheap, no hardware needed to read):** `SAM3DS B43 MEM heap=… linear=… linfree=… vramfree=…` at gfx-init, and `SAM3DS B43 MEMFAIL linear=… linfree=…` on the first 4 `TexInit` failures.
+
+**Falsifier M1:** the gate's MEM line shows linear ≈ 84 MB (same as the CIA should). The memory-mode explanation is then dead, and the failures are real exhaustion or fragmentation that will also hit hardware.
+**If M1 does not fire** (gate linear ≈ 32 MB): the gate should boot the CIA's memory mode, not the bare .3dsx, before any world verdict. Separately, the hardware run's MEM and MEMFAIL lines tell whether the CIA has headroom.
+
 ## 7. Knowledge-spend
 
 **Spends:** B42 HEAL receipts (stuck-entry type and args), vblank counters as event-thread liveness, B35 arm-B zero result, patch 43's removal ruling, B36's never-ran record.

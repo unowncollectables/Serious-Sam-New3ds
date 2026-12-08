@@ -5093,6 +5093,17 @@ BOOL CGfxLibrary::InitDriver_CTR(void)
     extern void Sam3DSLoadMark( const char *strStage );
     Sam3DSLoadMark("gfx-init");
   }
+  /* SAM3DS B43 (patch 50, item 4): memory receipt -- which heap
+   * split this run got (CIA 178 MB grant vs a .3dsx under the
+   * host's mode). See build43/ppf-wedge-design.md section 6d. */
+  {
+    extern u32 __ctru_heap_size, __ctru_linear_heap_size;
+    CPrintF( TRANS("SAM3DS B43 MEM heap=%uKB linear=%uKB linfree=%uKB vramfree=%uKB\n"),
+             (unsigned)(__ctru_heap_size>>10),
+             (unsigned)(__ctru_linear_heap_size>>10),
+             (unsigned)(linearSpaceFree()>>10),
+             (unsigned)(vramSpaceFree()>>10));
+  }
   CPrintF( TRANS("\n* CTR context created: *-----------------------------------\n"));
   CPrintF( TRANS("  (Nintendo, PICA200 (citro3d), GAT_CTR 1)\n\n"));
 
