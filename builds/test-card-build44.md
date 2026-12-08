@@ -10,4 +10,6 @@ Bring back `build44.log`, `build44-witness.log`, `boot.log`, plus a video if you
 Log lines that matter:
 - `B43 MEM heap=65536KB linear=~104000KB`: the heap split took.
 - `B43 MEMFAIL`: should be none, or far fewer than B43's 113.
+- `B44 VTXWIN ... ring_ok=1`: the vertex ring is where the GPU can read it.
+- `B44 FONTHEAL`: the bottom-screen font was overwritten and repaired. Also say whether the bottom text looks normal in-game now.
 - `W44CENSUS` / `W44SLOT`: only if it freezes again. These name the stuck GPU work.

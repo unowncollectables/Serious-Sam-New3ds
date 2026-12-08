@@ -914,6 +914,34 @@ static void CTR_StageEnsure( size_t slBytes)
   }
 }
 
+/* SAM3DS B44 (patch 51, item 4): GPU VERTEX WINDOW. citro3d's
+ * BufInfo base is the fixed physical 0x18000000, and the PICA's
+ * attribute-buffer and index-buffer offsets are 28 bits wide, so
+ * every vertex/index buffer must sit below physical 0x28000000.
+ * Textures and framebuffers have full addresses; only vertex and
+ * index fetches have this window. The CIA's 178 MB grant puts the
+ * APPLICATION region at 0x20000000..~0x2B200000, and B44 grows the
+ * linear heap by ~30 MB, so a staging ring allocated lazily (at the
+ * first draw, AFTER ~40 MB of gfx-init textures) could land past
+ * the window and every draw would fetch garbage or hang the GPU.
+ * Allocate the ring at driver init, before any texture, so it sits
+ * at the bottom of the linear heap (libctru's linear pool is
+ * first-fit from the start), and print the physical range of the
+ * ring and of the linear heap as a receipt. */
+void CTR_StagePrealloc(void)
+{
+  (void)CTR_StageAlloc( 16);
+  CTR_slStageOff = 0;
+  extern u32 __ctru_linear_heap, __ctru_linear_heap_size;
+  const u32 paLin0 = osConvertVirtToPhys( (const void*)__ctru_linear_heap);
+  const u32 paLin1 = paLin0 + __ctru_linear_heap_size;
+  const u32 paRing0 = (CTR_pubStage!=NULL) ? osConvertVirtToPhys( CTR_pubStage) : 0;
+  const u32 paRing1 = paRing0 + (u32)CTR_slStageSize;
+  CPrintF( TRANS("SAM3DS B44 VTXWIN linear=%08x-%08x ring=%08x-%08x window_end=28000000 ring_ok=%d linear_ok=%d\n"),
+           (unsigned)paLin0, (unsigned)paLin1, (unsigned)paRing0, (unsigned)paRing1,
+           (int)(paRing0!=0 && paRing1<=0x28000000u), (int)(paLin1<=0x28000000u));
+}
+
 /* ------------------------------------------------------------------ */
 /* draw-time state emission (from the wrapper globals)                 */
 /* ------------------------------------------------------------------ */
@@ -1311,6 +1339,9 @@ static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
   // the COMBINED vertex+index footprint so a ring rewind can never
   // land between the two staging allocs and overwrite live vertices.
   const INDEX ctIdx = (pidx==NULL) ? (ctVtx/4)*6 : ctElem;
+  // SAM3DS B44: a zero-count draw is never submitted (a quad path
+  // with fewer than 4 vertices would give ctIdx 0).
+  if( ctIdx<=0) return;
   CTR_StageEnsure( sizeof(CTRVtx) * ctVtx + sizeof(INDEX_T) * ctIdx);
 
   // stage vertices (expanded to the shader's interleaved layout)

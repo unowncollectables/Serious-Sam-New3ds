@@ -4386,6 +4386,68 @@ static unsigned CTR_BUI_MortonIndex( unsigned x, unsigned y)
 // citro3d. C3D_TexLoadImage is a synchronous CPU memcpy into linear
 // texture memory (wrapper patch-14 audit) -- no GX queue entries, no
 // frame required, safe at init.
+/* SAM3DS B44 FONTGUARD (patch 51, item 3). B43 on hardware: the
+ * bottom-screen text is crisp in the menu and becomes solid
+ * glyph-sized blocks in-game (B39 saw blue tiles in the same place).
+ * The atlas is a 1-bit mask, so blocks mean the draw is not
+ * sampling the atlas as built: either the 16 KB of linear memory
+ * (or the C3D_Tex descriptor) was rewritten -- by the CPU or by a
+ * GPU/DMA write -- or the draw's state is wrong. This guard runs
+ * before every text draw: it invalidates the CPU cache over the
+ * atlas (so a GPU/DMA write is SEEN, not masked by stale lines),
+ * compares bytes and descriptor against the pristine copy kept at
+ * build time, and on any difference logs WHAT changed (first 8
+ * events: offset of first diff, count, 8 bytes before/after,
+ * descriptor fields) and re-uploads. Receipts:
+ *   FONTHEAL lines + crisp text  -> overwrite convicted AND fixed;
+ *     the logged bytes name the writer's data (texels vs vertices
+ *     vs zeros).
+ *   no FONTHEAL + blocks         -> data acquitted; state is the
+ *     culprit (next build: draw-state census).
+ * Cost: one 16 KB compare per drawn bottom-UI frame (~20 us). */
+static UBYTE  *CTR_pubFontPristine = NULL;
+static size_t  CTR_slFontPristine  = 0;
+static C3D_Tex CTR_texFontPristine;
+static INDEX   CTR_ctFontHeals     = 0;
+static void CTR_FontGuard( const char *strWhere)
+{
+  if( !CTR_bFontReady || CTR_pubFontPristine==NULL) return;
+  BOOL bDesc = ( CTR_texFont.data    !=CTR_texFontPristine.data
+              || CTR_texFont.param   !=CTR_texFontPristine.param
+              || CTR_texFont.lodParam!=CTR_texFontPristine.lodParam
+              || CTR_texFont.dim     !=CTR_texFontPristine.dim
+              || CTR_texFont.fmt     !=CTR_texFontPristine.fmt
+              || CTR_texFont.size    !=CTR_texFontPristine.size
+              || CTR_texFont.border  !=CTR_texFontPristine.border);
+  UBYTE *pubLive = (UBYTE*)CTR_texFontPristine.data;
+  GSPGPU_InvalidateDataCache( pubLive, (u32)CTR_slFontPristine);
+  INDEX iFirst = -1, ctDiff = 0;
+  for( size_t i=0; i<CTR_slFontPristine; i++) {
+    if( pubLive[i]!=CTR_pubFontPristine[i]) {
+      if( iFirst<0) iFirst = (INDEX)i;
+      ctDiff++;
+    }
+  }
+  if( !bDesc && ctDiff==0) return;
+  CTR_ctFontHeals++;
+  if( CTR_ctFontHeals<=8 || (CTR_ctFontHeals%300)==0) {
+    const INDEX iAt = (iFirst<0) ? 0 : (iFirst & ~7);
+    const UBYTE *pl = pubLive + iAt, *pp = CTR_pubFontPristine + iAt;
+    CPrintF( TRANS("SAM3DS B44 FONTHEAL #%d where=%s desc=%d data=%p/%p param=%08x/%08x lod=%08x/%08x diff=%d first=%d live=%02x%02x%02x%02x%02x%02x%02x%02x was=%02x%02x%02x%02x%02x%02x%02x%02x linfree=%uKB\n"),
+             (int)CTR_ctFontHeals, strWhere, (int)bDesc,
+             CTR_texFont.data, CTR_texFontPristine.data,
+             (unsigned)CTR_texFont.param, (unsigned)CTR_texFontPristine.param,
+             (unsigned)CTR_texFont.lodParam, (unsigned)CTR_texFontPristine.lodParam,
+             (int)ctDiff, (int)iFirst,
+             pl[0],pl[1],pl[2],pl[3],pl[4],pl[5],pl[6],pl[7],
+             pp[0],pp[1],pp[2],pp[3],pp[4],pp[5],pp[6],pp[7],
+             (unsigned)(linearSpaceFree()>>10));
+  }
+  CTR_texFont = CTR_texFontPristine;
+  memcpy( pubLive, CTR_pubFontPristine, CTR_slFontPristine);
+  C3D_TexFlush( &CTR_texFont);
+}
+
 static void CTR_BuildFontTexture(void)
 {
   if( CTR_bFontReady) return;
@@ -4433,7 +4495,12 @@ static void CTR_BuildFontTexture(void)
   C3D_TexSetWrap( &CTR_texFont, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
   C3D_TexLoadImage( &CTR_texFont, pubStage, GPU_TEXFACE_2D, 0);
   C3D_TexFlush( &CTR_texFont);
-  free( pubLin); free( pubStage);
+  free( pubLin);
+  // SAM3DS B44 FONTGUARD: keep the swizzled atlas (heap, 16 KB) and
+  // the descriptor as built; CTR_FontGuard compares and heals.
+  CTR_pubFontPristine = pubStage;
+  CTR_slFontPristine  = slTex;
+  CTR_texFontPristine = CTR_texFont;
   CTR_bFontReady = TRUE;
   CPrintF( TRANS("SAM3DS B21 BAR: font atlas ready (128x32, 45 glyphs)\n"));
 }
@@ -4743,6 +4810,7 @@ void CTR_DrawBottomLoading( const char *strDescription, FLOAT fCompleted,
     C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD,
                     GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                     GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+    CTR_FontGuard( "load");
     C3D_TexBind( 0, &CTR_texFont);
     C3D_TexEnvInit( &env);
     C3D_TexEnvSrc( &env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
@@ -4930,6 +4998,7 @@ void CTR_BottomUIEnd( void)
     C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD,
                     GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                     GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+    CTR_FontGuard( "bui");
     C3D_TexBind( 0, &CTR_texFont);
     C3D_TexEnvInit( &env);
     C3D_TexEnvSrc( &env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
@@ -5123,6 +5192,9 @@ BOOL CGfxLibrary::InitDriver_CTR(void)
   // linearAlloc, ~45 KB) + generated font atlas. Deliberately NOT the
   // wrapper's staging ring -- see the lane BAR block comment above
   // CTR_DrawBottomLoading for why that is load-bearing.
+  // SAM3DS B44 (patch 51, item 4): staging ring first, at the
+  // bottom of the linear heap, inside the GPU vertex window.
+  { extern void CTR_StagePrealloc(void); CTR_StagePrealloc(); }
   if( CTR_pTargetBottom!=NULL) {
     CTR_pBUIVtx = (CTRBUIVtx*)linearAlloc( sizeof(CTRBUIVtx) * CTR_BUI_MAXVTX);
     if( CTR_pBUIVtx==NULL) {
