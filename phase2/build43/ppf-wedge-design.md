@@ -40,7 +40,19 @@ The change removes one call. Nothing reads its result, and the function stays co
 - **G3 (the win):** `engframes>0`, `frames>0`, and the menu on Nate's screen. Anything after that, such as the world texture question, the registry, or the HUD, becomes reachable for the first time since B38.
 - Witness: colourA/colourB `W31XF` lines present, **no** `colourK` lines.
 
+## 6b. Item 2: no shot-thread GX after the first frame (the next wall, pre-empted)
+
+The witness shot thread submits GX through `C3D_SyncDisplayTransfer` for stills (every ~5 s while frames flow), video, the colour bars, and SAMPLERCHK. citro3d is not thread-safe. That call reads the global `inFrame` and then does one of two things:
+- **Main thread mid-frame:** it runs `C3D_FrameSplit` on the *main thread's* command buffer and adds to its queue.
+- **Main thread between frames:** it runs `C3Di_SafeDisplayTransfer`, which Stop+Clears the one shared queue (`gxCmdQueueClear` zeroes numEntries/curEntry/lastEntry with no lock).
+
+The guard (`Sam3DSWitnessWaitFrameClosed` then the transfer) is check-then-act, so the main thread can open a frame in between. Once B43 produces frames, that race fires about every 5 seconds. B36, the last build to run the loop on hardware with the shot path live, parked in-game with a stuck **type=1 command list** (B36 verdict §, slotidx=2), which is the in-frame half of this race.
+
+**Change:** `Sam3DSShotGxAllowed()` sits at the top of both capture funnels (`Sam3DSShotXfer565`, `Sam3DSWitnessCaptureTopRGBA8`). Shot-thread GX is allowed only while no frame has ever opened, which keeps the gfx-init colour arms A/B (four clean hardware receipts). After that it logs `W31SHOTGX off` once and skips. **Cost, named:** no witness stills, video, bars census or SAMPLERCHK readback after the first frame. The text stream (W31/W31LIVE) is unaffected. Restoring pictures properly means having the main thread perform the capture at frame end. That is a separate build.
+
+**Falsifier H1:** a park after frames flow with `gxpend` pinned, and `W31SHOTGX off` present with no `W31XF` after it. The second submitter is then acquitted, and the cause is in main-thread code.
+
 ## 7. Knowledge-spend
 
 **Spends:** B42 HEAL receipts (stuck-entry type and args), vblank counters as event-thread liveness, B35 arm-B zero result, patch 43's removal ruling, B36's never-ran record.
-**Not touched:** the B41 gate and B42 heal (kept as fallbacks), colourA/B arms, the B35 park-probe Add+Run defect (documented in the B42 design, still unarmed), the world fetch-span question, and every held item in patch 48's register.
+**Not touched:** the main-thread capture redesign (deferred), the B41 gate and B42 heal (kept as fallbacks), colourA/B arms, the B35 park-probe Add+Run defect (documented in the B42 design, still unarmed), the world fetch-span question, and every held item in patch 48's register.

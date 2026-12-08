@@ -1885,11 +1885,34 @@ static BOOL Sam3DSShotQueueSettled( INDEX iBudgetMs)
   return FALSE;
 }
 
+/* SAM3DS B43 (patch 50, item 2): NO SHOT-THREAD GX ONCE FRAMES
+ * EXIST. citro3d is single-threaded: C3D_SyncDisplayTransfer reads
+ * the global inFrame and either runs C3D_FrameSplit on the MAIN
+ * thread's command buffer (in-frame path) or Stop+Clears the one
+ * shared queue (C3Di_SafeDisplayTransfer). The shot thread's
+ * "frame closed" check (CTR_bInFrame) and its transfer are not
+ * atomic: the main thread can open a frame between them. On a
+ * running loop that is a queue-corruption race every capture.
+ * Until captures move onto the main thread, the shot thread may
+ * submit GX only while no frame has ever opened (the gfx-init
+ * colour arms A/B). Stills, video, bars and SAMPLERCHK skip. */
+static BOOL Sam3DS_bShotGxOffLogged = FALSE;
+static BOOL Sam3DSShotGxAllowed( const char *strClass)
+{
+  if( CTR_ctF4FunnelBegins==0 && !CTR_bInFrame) return TRUE;
+  if( !Sam3DS_bShotGxOffLogged) {
+    Sam3DS_bShotGxOffLogged = TRUE;
+    Sam3DSWitnessPrintf( "W31SHOTGX off class=%s -- B43: no shot-thread GX after the first frame", strClass);
+  }
+  return FALSE;
+}
+
 /* The arm-A control transfer: PPF convert, RGB565 out, into the
  * stills staging (the B34/B35 shipped configuration, kept as the
  * colour probe's control arm only). Funnel-stamped. */
-static void Sam3DSShotXfer565( const char *strClass)
+static BOOL Sam3DSShotXfer565( const char *strClass)
 {
+  if( !Sam3DSShotGxAllowed( strClass)) return FALSE;
   const u32 ulFlags =
     GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) |
     GX_TRANSFER_RAW_COPY(0) |
@@ -1903,6 +1926,7 @@ static void Sam3DSShotXfer565( const char *strClass)
                            GX_BUFFER_DIM(400, 240), ulFlags);
   Sam3DSShotXferNote( strClass, FALSE);
   GSPGPU_InvalidateDataCache( Sam3DS_pShotStage, 400*240*sizeof(u16));
+  return TRUE;
 }
 
 /* The shared RGBA8 probe staging (declared here in B36; the
@@ -1915,6 +1939,7 @@ static u32 *Sam3DS_pProbeStage = NULL;  // linearAlloc, 400x240 RGBA8
  * the transfer itself is synchronous (the C3D_Sync contract). */
 static BOOL Sam3DSWitnessCaptureTopRGBA8( const char *strClass)
 {
+  if( !Sam3DSShotGxAllowed( strClass)) return FALSE;
   if( Sam3DS_pProbeStage==NULL) {
     Sam3DS_pProbeStage = (u32*)linearAlloc( 400*240*sizeof(u32));
     if( Sam3DS_pProbeStage==NULL) return FALSE;
@@ -2241,7 +2266,7 @@ static void Sam3DSWitnessColourSend( INDEX iVariant)
   if( !Sam3DSWitnessShotEnsureBuffers()) return;
   if( CTR_bInFrame && !Sam3DSWitnessWaitFrameClosed( 2000)) return;
   if( iVariant==1) {
-    Sam3DSShotXfer565( "colourA");
+    if( !Sam3DSShotXfer565( "colourA")) return;
     // the B35 arm-A downscale, unchanged (control fidelity)
     for( INDEX oy=0; oy<120; oy++) {
       for( INDEX ox=0; ox<200; ox++) {
@@ -2417,8 +2442,7 @@ static void Sam3DSWitnessColourRun(void)
   if( CTR_ColourBarsDrawn()
       && Sam3DSWitnessWaitFrameClosed( 2000)
       && Sam3DSShotQueueSettled( 2000)) {
-    Sam3DSShotXfer565( "barsA");
-    Sam3DSColourBarsCensus( "A", FALSE);
+    if( Sam3DSShotXfer565( "barsA")) Sam3DSColourBarsCensus( "A", FALSE);
     if( Sam3DSWitnessCaptureTopRGBA8( "barsB")) {
       Sam3DSColourBarsCensus( "Bp", TRUE);
     }
