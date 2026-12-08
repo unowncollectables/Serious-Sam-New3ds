@@ -1137,3 +1137,117 @@ tsenew — "S5 first-tick" (~105 s), LIBRES flavour routing
 holds, FILTER ran with zero CLASS77 lines, 0 fence timeouts.
 Full detail: phase2/patches/33-build26.md.
 Card: builds/test-card-build26.md.
+
+## Build 27 (Dec 6, 2026) — class 79: the ObtainMapData NULL guard (B26 carried whole)
+
+B26's only hardware run died in the Hatshepsut load, before
+either flood test could execute: the loading hook rendered the
+NETRICSA map page and ObtainMapData force-loaded BOTH
+encounters' map icons, dereferencing NULL on the SE set that
+doesn't exist in a TFE session's root (dump 36: PC =
+CTextureData::Force entry, FAR 0x60). B27 is B26 plus the one
+guard: all 37 Force sites in ObtainMapData (13 SE icons +
+path dot + 4 SE backgrounds, 15 FE icons + 4 FE backgrounds)
+now route through Sam3DSForceMapIcon — NULL-check GetData(),
+skip + log once per icon per root ("SAM3DS B27 MAPICON
+missing <name> (root=<tfe|tse>) - Force skipped"), retail
+call unchanged when the data exists. Sibling audit: the 37
+sites are the body's only GetData() uses; RenderMap's one
+other unchecked deref iterates only the ACTIVE encounter's
+(present) set — audited, not changed. Class 79 registered
+(combined-build asset-presence assumption; JK/Jak OPEN-check
+entries). B26 carried whole otherwise (HB2/WDTRACE, dispatch
+log, fence, depth-48); the B26 card is re-issued unchanged —
+a first execution, not a retest.
+Frozen identity v1.27.0 verified by TMD parse-back (title
+0x00040000053A1300, raw 1456; the same read on B26's CIA
+returns 1440). CIA 4,039,104 B, md5
+bd28105e349b2e209509952faa7e932a. POST_BUILD dtors check OK.
+Build notes: the path retarget forced a full engine rebuild;
+a runtime restart killed the first make mid-run (two
+truncated objects + both entity archives corrupt — scanned
+with objdump, exactly two bad objects, rebuilt clean);
+flex/bison are absent from this VM's PATH and make deleted
+six generated sources on failed regeneration — their inputs
+are byte-identical to B26's, so B26's outputs were restored
+(tree diff vs B26: exactly those six).
+Azahar gates (seeded config): load (display :97) — "LOAD
+state done / game on" (~105 s polling), PARLOAD 77/77 +
+186/186 failed=0, readahead peakbuffers=48 /
+peakbytes=12,264,200 (byte-identical to B25/B26 gates);
+tsenew (display :98, second attempt — the first mis-drove
+the selector and booted TFE) — "S5 first-tick" (~270 s
+polling), LIBRES Entities->EntitiesMP / Game->GameMP under
+flavour=tse, FILTER ran with zero CLASS77 lines, 0 fence
+timeouts. MAPICON lines appear in NEITHER gate log: the
+Azahar load never reaches the hook's map render (proven by
+B26's gate completing the same load unguarded) — the
+guard's first true exercise is the hardware card's Test 1,
+whose load is the one that killed B26. Full detail:
+phase2/patches/34-build27.md. Card: builds/test-card-build27.md.
+
+## Build 28 (Dec 6, 2026) — class 78 round 4: the narration fix + log self-stamp + CPU phase pricing (B27 carried whole)
+
+Scoped by B27 verdict §9 plus Nate's B27-run read ("crazyy
+slow... running off cpu and 1 core"). Item 1, the
+narration defect, diagnosed from the source: the poll's
+arithmetic and both candidate flag theories acquitted
+(the budget force-cycle refreshes the FRAME counter, not
+the engine-frame counter the poll ages against; B27's
+episodes 1-2 CLOSEd on the record). Convicted: the
+narration's shape — single-shot, threshold-late (>2 s),
+emitted once through the same buffered log path whose
+tail loss every flood verdict documents, with the episode
+flag latching BEFORE the first print; B27's timeline puts
+the threshold crossing ~0.5 s before the file cut, so the
+OPEN was in all likelihood emitted once into the
+unflushed window and no path ever narrated again, and no
+surviving tail line carried the live stall age to decide
+"not yet crossed" vs "crossed and lost". Fix: a
+repeating WDSTALL snapshot (WDSTALL line + full WDTRACE,
+at most 1/second, from the budget site AND the fence
+entry via=fence) for as long as no engine frame completes
+past the threshold, plus `engstall=%dms` on every
+budget-reset line. Episode machinery untouched inside.
+Item 2: the build number is now a single definition
+(Sources/Engine/Base/Sam3DSBuild.h, SAM3DS_BUILD_NUMBER
+28) feeding the log header banner, the log filename,
+the boot banner + death-log path, and the packaging
+script's makerom -ver (= 1024 + 16*28 = 1472). Item 4:
+per-phase TOTAL dwell accumulators credited in
+CTR_TracePop, emitted as a PHASE line in the heartbeat
+block every ~300 completed engine frames; patch 35 §3
+also records the thread census from source — gameplay
+runs entirely on the main thread (core 0 in substance;
+RSF IdealProcessor 0 / AffinityMask 7, nothing moves
+it), the preload workers are joined+freed before
+Sam3DSParPreload_t returns and do not exist during
+play, audio rides SDL's own backend thread(s). Pricing
+first; no optimization in this build. B27 carried whole
+otherwise (class-79 guard, fence, depth-48, HB2/WDTRACE,
+dispatch log). Source delta vs B27: exactly 4 files +
+the new header (tree diff-verified).
+Frozen identity v1.28.0 verified by TMD parse-back
+(title 0x00040000053A1300, raw 1472; parser calibrated
+on B27's CIA = 1456). CIA 4,039,616 B, md5
+aa0cb8e11156b2e9698b2a26c855ca5c. POST_BUILD dtors
+check OK. ELF strings carry the Build 28 banner, the
+WDSTALL/PHASE formats and the build28 log name.
+Azahar gates (display :97): TFE load — game-on after
+~285 s polling, PARLOAD 77/77 + 186/186 failed=0,
+readahead peaks byte-identical to B25-B27; a deeper
+first run of the same binary played in-world (67 PHASE
+lines; deepest window walk=32,312 ms of 42,452 —
+emulator-relative, but the walk dominates the split,
+consistent with the flood suspect). TSE tsenew —
+first-tick t=295,347 ms on the fourth attempt (two
+selector mis-drives to TFE + one runtime-restart kill,
+the documented gate flakiness), PARLOAD 53/53 + 109/109
+failed=0, zero CLASS77. Zero WDSTALL/episodes across
+all gate legs — no >2 s stall occurs in the emulator;
+the snapshot is validated by construction and by its
+healthy silence. Its first true exercise, like
+MAPICON's (the card's manual NETRICSA map exercise),
+is the hardware run. Full detail:
+phase2/patches/35-build28.md. Card:
+builds/test-card-build28.md.
