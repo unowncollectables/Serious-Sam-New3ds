@@ -45,8 +45,7 @@ extern "C" void hidTouchRead( TKTouchPos *pos);
 // SAM3DS B40 (patch 47): pad scan for the SELECT toggle -- the
 // same direct-read pattern GameSelect3DS and NetricsaHID3DS
 // already use in this tree. KEY_SELECT is BIT(2) in libctru.
-extern "C" void hidScanInput( void);
-extern "C" unsigned int hidKeysDown( void);
+extern "C" unsigned int hidKeysHeld( void);   // SAM3DS B43: read-only; SDL owns hidScanInput
 #define TK_KEY_SELECT (1u<<2)
 // SAM3DS B41 (patch 48): witness stamps bracketing the SELECT
 // arbitration block below (waypoints 38/39, Witness_CTR.h;
@@ -652,8 +651,19 @@ void TouchKB_Frame(void)
   // to the game.
   {
     Sam3DSWitnessStamp( TK_WP_ARB_IN);
-    hidScanInput();
-    const unsigned int ulDown = hidKeysDown();
+    /* SAM3DS B43 (patch 50, item 6): NO hidScanInput here.
+     * SDL's n3ds pump (N3DS_PumpEvents) is the owner of
+     * hidScanInput, and its joystick driver turns hidKeysDown /
+     * hidKeysUp -- edges since the PREVIOUS scan -- into button
+     * events. A second scan here (B40) re-based those edges every
+     * frame: a press or release landing between SDL's pump and
+     * this line was consumed here and never reached SDL (lost
+     * presses, stuck buttons). Edge-detect SELECT ourselves from
+     * the held mask of SDL's latest scan instead. */
+    static unsigned int ulHeldPrev = 0;
+    const unsigned int ulHeld = hidKeysHeld();
+    const unsigned int ulDown = ulHeld & ~ulHeldPrev;
+    ulHeldPrev = ulHeld;
     if( (ulDown & TK_KEY_SELECT) != 0
         && strcmp( TouchKB_StatusText(), "IN GAME") != 0) {
       TouchKB_SetActive( !tk_bActive);

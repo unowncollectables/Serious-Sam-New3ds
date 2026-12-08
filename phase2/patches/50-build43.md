@@ -11,4 +11,7 @@ Delta vs build42 (2 source files): (1) the `Sam3DSColourKnownAnswer()` call is r
 
 (5) All witness linear buffers (shot stage, probe stage, video pair) are allocated in `Sam3DSWitnessInit` on the main thread, before the witness threads exist. libctru's linear allocator has no lock, and the shot thread used to allocate concurrently with the TSFIX `C3D_TexInit` burst.
 
-Compile check: `Gfx_CTR.cpp` and `Gfx_wrapper.cpp` (which includes `Gfx_wrapper_CTR.cpp`) compile to ARM11 objects with arm-none-eabi-g++ 13.2 and current libctru/citro3d headers, on the fgs psvita tree + `fgs-working-tree.patch` + phase2 overlays. Two declarations from headers not in the repo snapshot were shimmed for the check only (`CTR_VisChkProbe`, `CTR_SamplerChkMenuWindow`). Not linked; devkitARM itself is not reachable from the cloud environment.
+(2, final) The shot-thread GX gate always refuses: only the main thread touches citro3d in B43, and the gfx-init colour arms are off too.
+(6) `TouchKB3DS.cpp`: the per-frame `hidScanInput()` (B40) is removed. SELECT is edge-detected from `hidKeysHeld()` of SDL's own scan, so SDL's button edges are no longer stolen (lost presses and stuck buttons on hardware).
+
+Compile check: `Gfx_CTR.cpp` and `Gfx_wrapper.cpp` (which includes `Gfx_wrapper_CTR.cpp`) and `SeriousSam.cpp`/`TouchKB3DS.cpp` (with ecc-generated entity headers) compile to ARM11 objects with arm-none-eabi-g++ 13.2 and current libctru/citro3d headers, on the fgs psvita tree + `fgs-working-tree.patch` + phase2 overlays. Two declarations from headers not in the repo snapshot were shimmed for the check only (`CTR_VisChkProbe`, `CTR_SamplerChkMenuWindow`). Not linked; devkitARM itself is not reachable from the cloud environment.

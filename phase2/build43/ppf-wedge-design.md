@@ -48,7 +48,7 @@ The witness shot thread submits GX through `C3D_SyncDisplayTransfer` for stills 
 
 The guard (`Sam3DSWitnessWaitFrameClosed` then the transfer) is check-then-act, so the main thread can open a frame in between. Once B43 produces frames, that race fires about every 5 seconds. B36, the last build to run the loop on hardware with the shot path live, parked in-game with a stuck **type=1 command list** (B36 verdict §, slotidx=2), which is the in-frame half of this race.
 
-**Change:** `Sam3DSShotGxAllowed()` sits at the top of both capture funnels (`Sam3DSShotXfer565`, `Sam3DSWitnessCaptureTopRGBA8`). Shot-thread GX is allowed only while no frame has ever opened, which keeps the gfx-init colour arms A/B (four clean hardware receipts). After that it logs `W31SHOTGX off` once and skips. **Cost, named:** no witness stills, video, bars census or SAMPLERCHK readback after the first frame. The text stream (W31/W31LIVE) is unaffected. Restoring pictures properly means having the main thread perform the capture at frame end. That is a separate build.
+**Change (final form):** `Sam3DSShotGxAllowed()` sits at the top of both capture funnels (`Sam3DSShotXfer565`, `Sam3DSWitnessCaptureTopRGBA8`) and **always refuses**, logging `W31SHOTGX off` once. An earlier draft kept the gfx-init colour arms A/B, but they race the main thread's first `C3D_FrameBegin`: both threads run WaitAndClear/Stop/Clear on the one queue, and the entry check cannot be made atomic from outside citro3d. **Invariant for B43: only the main thread ever calls citro3d/GX.** It was verified by grep: every remaining GX submit site is either main-thread (frame path, the B42 heal) or unreachable (park probe, disabled). **Cost, named:** no gfx-init colour census, no witness stills, video, bars census or SAMPLERCHK readback after the first frame. The text stream (W31/W31LIVE) is unaffected. Restoring pictures properly means having the main thread perform the capture at frame end. That is a separate build.
 
 **Falsifier H1:** a park after frames flow with `gxpend` pinned, and `W31SHOTGX off` present with no `W31XF` after it. The second submitter is then acquitted, and the cause is in main-thread code.
 
@@ -79,6 +79,12 @@ The guard (`Sam3DSWitnessWaitFrameClosed` then the transfer) is check-then-act, 
 ## 6e. Item 5: witness linear buffers are allocated on the main thread
 
 libctru's linear allocator (`source/allocator/linear.cpp`: one static `MemPool`, **no lock**) is not thread-safe. The shot thread allocated its staging buffers lazily on its first capture (`Sam3DSWitnessShotEnsureBuffers`, `Sam3DSWitnessProbeStageEnsure`, the video pair). That capture is the gfx-init colour probe, which runs **while the main thread's TSFIX reload is calling `C3D_TexInit` → `linearMemAlign` on the same pool**. Two threads mutating one unlocked free-list can corrupt it silently, causing later allocation failures or overlapping blocks. **Change:** `Sam3DSWitnessInit` (main thread, before either witness thread is created) now performs all of those allocations, so the lazy paths only ever see non-NULL pointers. Cost: ~0.4 MB of linear, allocated up front instead of later.
+
+## 6f. Item 6: TouchKB no longer steals button edges from SDL
+
+SDL's n3ds backend owns `hidScanInput` (`N3DS_PumpEvents`), and its joystick driver turns `hidKeysDown`/`hidKeysUp` (edges since the *previous* scan) into button events. B40's KEYS arbitration added a **second `hidScanInput()` every frame** in `TouchKB_Frame`. Any press or release landing between SDL's pump and that line had its edge consumed there and never reached SDL, which means **randomly lost presses and stuck buttons on real hardware**. (The B41 audit flagged this as behavioural and left it.) Azahar's gate drives input in a way that can mask it. **Change:** TouchKB reads `hidKeysHeld()` from SDL's latest scan and edge-detects SELECT itself. It is read-only, so SDL's edges are untouched. `TouchKB3DS.cpp` compiles for ARM11.
+
+**Falsifier T1:** SELECT no longer toggles the keyboard overlay in menus. That would mean the held mask is stale at this point in the loop, and the next step is to move the check to just after the pump.
 
 ## 7. Knowledge-spend
 

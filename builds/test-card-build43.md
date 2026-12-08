@@ -14,5 +14,6 @@
 
 **Read the logs for:**
 - `FIRSTBEGIN` or `B42 HEAL` lines: there should be **none**. Any line means B43's conviction is wrong; the HEAL line names the next culprit (G1/G2).
-- Witness `engframes>0`. One `W31SHOTGX off` line, and no `colourK` lines.
+- Witness `engframes>0`. One `W31SHOTGX off` line, and **no** `W31XF`/`W31COLOUR` lines (the shot thread is GX-free in B43).
+- In the menu, press SELECT once: the touch keyboard overlay should toggle. Do d-pad and A presses all register? (B40–B42 could drop button presses.)
 - `B43 MEM` (the hardware heap split) and any `B43 MEMFAIL` lines (real texture-memory exhaustion on the console).

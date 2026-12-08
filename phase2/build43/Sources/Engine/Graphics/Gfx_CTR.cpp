@@ -1899,10 +1899,16 @@ static BOOL Sam3DSShotQueueSettled( INDEX iBudgetMs)
 static BOOL Sam3DS_bShotGxOffLogged = FALSE;
 static BOOL Sam3DSShotGxAllowed( const char *strClass)
 {
-  if( CTR_ctF4FunnelBegins==0 && !CTR_bInFrame) return TRUE;
+  /* B43 final: NEVER. Even the gfx-init colour arms race the main
+   * thread's first C3D_FrameBegin (both run WaitAndClearQueue /
+   * Stop / Clear on the one queue; the entry check above cannot be
+   * made atomic from outside citro3d). Invariant for this build:
+   * only the main thread ever calls citro3d/GX. Cost: no colour
+   * census at gfx-init (a boot framebuffer, not a menu frame). */
+  (void)CTR_ctF4FunnelBegins;
   if( !Sam3DS_bShotGxOffLogged) {
     Sam3DS_bShotGxOffLogged = TRUE;
-    Sam3DSWitnessPrintf( "W31SHOTGX off class=%s -- B43: no shot-thread GX after the first frame", strClass);
+    Sam3DSWitnessPrintf( "W31SHOTGX off class=%s -- B43: the shot thread never submits GX", strClass);
   }
   return FALSE;
 }
