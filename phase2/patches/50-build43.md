@@ -6,3 +6,4 @@ Conviction from B42's HEAL receipt: the stuck GX entry is `Sam3DSColourKnownAnsw
 
 Delta vs build42 (2 source files): (1) the `Sam3DSColourKnownAnswer()` call is removed from `Sam3DSWitnessColourRun` (function kept, marked unused); `SAM3DS_BUILD_NUMBER` 43; packaging renamed.
 (2) `Sam3DSShotGxAllowed()` gates both shot-thread capture funnels: no shot-thread GX after the first main-thread frame (citro3d is single-threaded; the shot thread's frame-closed check and its transfer race the main loop). Logs `W31SHOTGX off` once. Stills/video/bars/SAMPLERCHK pictures are lost after frame one; the text witness stream is unchanged.
+(3) The sampler-thread park-probe kick is disabled (`if( FALSE && ...)`): another cross-thread GX submitter that cannot pay a lost count anyway.

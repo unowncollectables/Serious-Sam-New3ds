@@ -3461,7 +3461,13 @@ static void Sam3DSWitnessSamplerProc( void *pvArg)
      * kick, and make the shot thread account for itself
      * (SHOTSTAT) so a park verdict can see whether the shot
      * thread was inside a transfer when the queue wedged. */
-    if( iEngDwellMs>=2000 && !Sam3DS_bParkProbed) {
+    /* SAM3DS B43 (patch 50, item 3): park-probe kick DISABLED. It
+     * adds a GX entry to citro3d's queue from the sampler thread
+     * (gxCmdQueueAdd+Run) -- a third submitter racing the main
+     * thread mid-frame (B36: pend=3->4 outcome=added) -- and it
+     * can never pay a lost count (Add on a running queue does not
+     * dispatch; Run returns when isRunning). See build42 design. */
+    if( FALSE && iEngDwellMs>=2000 && !Sam3DS_bParkProbed) {
       Sam3DSWitnessParkProbe( tmNowMs);
 #if SAM3DS_WITNESS_NET && SAM3DS_WITNESS_SHOT
       Sam3DSWitnessPrintf(

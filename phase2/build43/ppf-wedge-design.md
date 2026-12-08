@@ -52,7 +52,11 @@ The guard (`Sam3DSWitnessWaitFrameClosed` then the transfer) is check-then-act, 
 
 **Falsifier H1:** a park after frames flow with `gxpend` pinned, and `W31SHOTGX off` present with no `W31XF` after it. The second submitter is then acquitted, and the cause is in main-thread code.
 
+## 6c. Item 3: the park-probe kick is disabled
+
+`Sam3DSWitnessParkProbe` fires from the sampler thread when the engine dwells 2 s or more, which happens during loads and long ticks. It calls `gxCmdQueueAdd`+`gxCmdQueueRun` on citro3d's queue, which makes the sampler a third GX submitter racing the main thread. On B36 hardware it showed up as `pend=3->4 outcome=added` in the terminal park. It also cannot heal anything (B42 design §2.3). Its call site is now `if( FALSE && ...)`, so it never fires. The W31SLOT census it printed goes with it.
+
 ## 7. Knowledge-spend
 
 **Spends:** B42 HEAL receipts (stuck-entry type and args), vblank counters as event-thread liveness, B35 arm-B zero result, patch 43's removal ruling, B36's never-ran record.
-**Not touched:** the main-thread capture redesign (deferred), the B41 gate and B42 heal (kept as fallbacks), colourA/B arms, the B35 park-probe Add+Run defect (documented in the B42 design, still unarmed), the world fetch-span question, and every held item in patch 48's register.
+**Not touched:** the main-thread capture redesign (deferred), the B41 gate and B42 heal (kept as fallbacks), colourA/B arms, the world fetch-span question, and every held item in patch 48's register.
