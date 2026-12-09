@@ -10,3 +10,5 @@ Status: **source only. SDLInput.cpp and TouchKB3DS.cpp compile for ARM11 (not li
 3. `Sam3DSBuild.h`: 49. Packaging renamed.
 
 **Falsifiers:** a button in style 1 or 2 doing the wrong thing; C-stick movement backwards in style 2.
+
+4. **Enemy LOD** (Nate: enemies stayed low-detail until he was in their faces). `mdl_fLODMul` goes back to stock 1.0; B46 had set it to 2.0. B47's RSPLIT put all model rendering at about 1.6 ms per frame, so the LOD cut saved almost nothing. Receipt `B49 PERF mdl_fLODMul=1.0`.

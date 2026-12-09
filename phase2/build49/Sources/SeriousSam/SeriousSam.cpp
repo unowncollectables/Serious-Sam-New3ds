@@ -1222,6 +1222,12 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
    * little harder, invisible at 400x240). */
   _pShell->Execute( "mdl_bFineQuality=0; shd_iFiltering=0;");
   CPrintF("SAM3DS B47 PERF mdl_bFineQuality=0 shd_iFiltering=0\n");
+  /* SAM3DS B49: Nate saw enemies stay in low LOD until he was in
+   * their faces. B46's mdl_fLODMul=2.0 is undone (stock 1.0): B47's
+   * RSPLIT measured ALL model rendering at ~1.6 ms of a ~45 ms frame,
+   * so the LOD cut bought almost nothing. */
+  _pShell->Execute( "mdl_fLODMul=1.0;");
+  CPrintF("SAM3DS B49 PERF mdl_fLODMul=1.0 (full-detail enemies)\n");
   { extern FLOAT sam3ds_fTouchAimSpeed;   // B48: stylus aim speed, deg per pixel
     _pShell->DeclareSymbol("user FLOAT sam3ds_fTouchAimSpeed;", (void *)&sam3ds_fTouchAimSpeed); }
   { extern unsigned int _sam3ds_uFpscrBoot;
