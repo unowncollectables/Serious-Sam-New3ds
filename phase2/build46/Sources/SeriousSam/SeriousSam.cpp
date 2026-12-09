@@ -770,6 +770,123 @@ void LoadAndForceTexture(CTextureObject &to, CTextureObject *&pto, const CTFileN
   }
 }
 
+#ifdef PLATFORM_3DS
+/* SAM3DS B46 (patch 53, item 7): THE CONSOLE LAYOUT. B45 was the
+ * first build played through a level; Nate asked for the pad to be
+ * mapped "properly, for a console". The shipped Controls0.ctl was a
+ * PC file with a few joystick buttons bolted on (Fire on R only, no
+ * ZL/ZR, Use split across X and SELECT). This rewrites every player's
+ * pad bindings once, in code, so nothing has to be copied to the SD
+ * card, then saves them; a marker file records that layout v46 was
+ * applied, so a player's later changes in Options > Controls stick.
+ * Joystick button N == libctru HID bit N (verified B19):
+ *   R(8) / ZR(15)  Fire              A(0) / L(9)    Jump
+ *   B(1) / ZL(14)  Crouch            X(10)          Use
+ *   Y(11)/ D-Right(4) Next weapon    D-Left(5)      Previous weapon
+ *   D-Down(7)      Reload            D-Up(6)        Flip weapon
+ *   SELECT(2)      NETRICSA          START          menu (menu layer)
+ * Axes: circle pad = move/strafe, C-stick = turn/look (signs and the
+ * C-stick x2 are fixed at the read, SDLInput.cpp). Keyboard keys are
+ * left alone. */
+static INDEX Sam3DSJoyButton( INDEX iBit)
+{
+  CTString strName;
+  strName.PrintF( "Joy 1 Button %d", (int)iBit);
+  for( INDEX i=0; i<_pInput->GetAvailableButtonsCount(); i++) {
+    if( _pInput->GetButtonName(i)==strName) return i;
+  }
+  return -1;
+}
+static INDEX Sam3DSJoyAxis( const char *strAxis)
+{
+  CTString strName;
+  strName.PrintF( "Joy 1 Axis %s", strAxis);
+  for( INDEX i=0; i<_pInput->GetAvailableAxisCount(); i++) {
+    if( _pInput->GetAxisName(i)==strName) return i;
+  }
+  return -1;
+}
+static BOOL Sam3DSIsJoyButton( INDEX iKey)
+{
+  if( iKey<=0) return FALSE;
+  const CTString &str = _pInput->GetButtonName(iKey);
+  return strncmp( (const char*)str, "Joy ", 4)==0;
+}
+static void Sam3DSApplyConsoleLayout(void)
+{
+  static const char *strMarker = "Controls/sam3ds-layout-46.txt";
+  FILE *pfMark = fopen( strMarker, "rb");
+  if( pfMark!=NULL) {
+    fclose( pfMark);
+    CPrintF("SAM3DS B46 LAYOUT already applied (marker present) -- player bindings kept\n");
+    return;
+  }
+  struct Bind { const char *strAction; INDEX iBit1, iBit2; };
+  static const Bind abind[] = {
+    { "Fire",              8, 15 },
+    { "Up/Jump",           0,  9 },
+    { "Down/Duck",         1, 14 },
+    { "Use",              10, -1 },
+    { "Next Weapon",      11,  4 },
+    { "Previous Weapon",   5, -1 },
+    { "Reload",            7, -1 },
+    { "Flip Weapon",       6, -1 },
+    { "Invoke NETRICSA",   2, -1 },
+  };
+  const INDEX ctBind = sizeof(abind)/sizeof(abind[0]);
+  INDEX ctMatched = 0;
+  for( INDEX iPlr=0; iPlr<8; iPlr++) {
+    CControls &ctrl = _pGame->gm_actrlControls[iPlr];
+    FOREACHINLIST( CButtonAction, ba_lnNode, ctrl.ctrl_lhButtonActions, itba) {
+      CButtonAction &ba = *itba;
+      // drop every existing pad binding (keyboard keys stay)
+      if( Sam3DSIsJoyButton( ba.ba_iFirstKey))  ba.ba_iFirstKey  = KID_NONE;
+      if( Sam3DSIsJoyButton( ba.ba_iSecondKey)) ba.ba_iSecondKey = KID_NONE;
+      for( INDEX iB=0; iB<ctBind; iB++) {
+        // names load translated ("Fire"); accept the raw TTRS form too
+        if( ba.ba_strName!=abind[iB].strAction
+         && ba.ba_strName!=CTString("TTRS ")+abind[iB].strAction) continue;
+        // pad buttons take both slots: the keyboard is not there
+        const INDEX iK1 = Sam3DSJoyButton( abind[iB].iBit1);
+        const INDEX iK2 = (abind[iB].iBit2>=0) ? Sam3DSJoyButton( abind[iB].iBit2) : -1;
+        ba.ba_iFirstKey  = (iK1>=0) ? iK1 : KID_NONE;
+        ba.ba_iSecondKey = (iK2>=0) ? iK2 : KID_NONE;
+        if( iPlr==0) ctMatched++;
+      }
+    }
+    struct AxisBind { INDEX iAction; const char *strAxis; };
+    static const AxisBind aax[] = {
+      { AXIS_MOVE_LR, "X" }, { AXIS_MOVE_FB, "Y" },
+      { AXIS_TURN_LR, "Z" }, { AXIS_TURN_UD, "R" },
+    };
+    for( INDEX iA=0; iA<4; iA++) {
+      const INDEX iAxis = Sam3DSJoyAxis( aax[iA].strAxis);
+      if( iAxis<0) continue;
+      CAxisAction &aa = ctrl.ctrl_aaAxisActions[ aax[iA].iAction];
+      aa.aa_iAxisAction = iAxis;
+      aa.aa_fSensitivity = 50;
+      aa.aa_fDeadZone = 15;
+      aa.aa_bInvert = FALSE;
+      aa.aa_bRelativeControler = TRUE;
+      aa.aa_bSmooth = FALSE;
+    }
+    ctrl.ctrl_bInvertLook = FALSE;
+    ctrl.CalculateInfluencesForAllAxis();
+    try {
+      CTString strFile;
+      strFile.PrintF( "Controls\\Controls%d.ctl", (int)iPlr);
+      ctrl.Save_t( CTFileName(strFile));
+    } catch( char *strError) {
+      CPrintF("SAM3DS B46 LAYOUT save player %d failed: %s\n", (int)iPlr, strError);
+    }
+  }
+  CPrintF("SAM3DS B46 LAYOUT console layout v46 applied: %d/%d actions matched\n",
+          (int)ctMatched, (int)ctBind);
+  pfMark = fopen( strMarker, "wb");
+  if( pfMark!=NULL) { fputs( "SAM3DS console layout v46 applied\n", pfMark); fclose( pfMark); }
+}
+#endif
+
 static char *argv0 = NULL;
 
 void InitializeGame(void)
@@ -808,6 +925,9 @@ void InitializeGame(void)
   }
   // init game - this will load persistent symbols
   _pGame->Initialize(CTString("Data\\SeriousSam.gms"));
+#ifdef PLATFORM_3DS
+  Sam3DSApplyConsoleLayout();
+#endif
 }
 
 #ifdef PLATFORM_UNIX
