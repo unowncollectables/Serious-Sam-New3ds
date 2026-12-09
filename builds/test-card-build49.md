@@ -9,3 +9,5 @@ Everything on test card 48, plus:
 3. Finish level 1 and press B on the stats screen. Level 2 should start loading.
 
 Bring back `build49.log`, `build49-witness.log`, `boot.log`.
+
+Also time the level 1 load from NEW GAME (a phone stopwatch is fine). B47 took about 70 s.

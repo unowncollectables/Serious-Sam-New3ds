@@ -12,3 +12,7 @@ Status: **source only. SDLInput.cpp and TouchKB3DS.cpp compile for ARM11 (not li
 **Falsifiers:** a button in style 1 or 2 doing the wrong thing; C-stick movement backwards in style 2.
 
 4. **Enemy LOD** (Nate: enemies stayed low-detail until he was in their faces). `mdl_fLODMul` goes back to stock 1.0; B46 had set it to 2.0. B47's RSPLIT put all model rendering at about 1.6 ms per frame, so the LOD cut saved almost nothing. Receipt `B49 PERF mdl_fLODMul=1.0`.
+
+5. **Load time** (Unzip.cpp, new overlay copied from the B36 tree). Each zlib refill read a full 128 KB from the GRO, whatever the size of the entry being read. Level 1 opens about 1,500 entries, so the load read roughly 190 MB off the SD card and used a fraction of it. In B47 the refill reads took 45.5 s of the load; inflate itself took 4.8 s. Refills now read at most the entry's remaining compressed bytes (`ze_slCompressedSize - total_in`).
+   - Expect `INFLATESPLIT refill_ms` to drop sharply. B47's was 45513 at `state-done`.
+   - Falsifier: a texture or model that loads wrong, or a "zip" error, means the length is off. Revert this item.
