@@ -262,12 +262,12 @@ static inline BOOL Sam3DSRsOn( const CRenderer &re)
 { return re.re_iIndex==0 && !re.re_bRenderingShadows; }
 #endif
 #include "RendMisc.cpp"
-#include "RenCache.cpp"
+#include "RenCache.pass5.cpp"
 #include "RendClip.cpp"
 #include "RendASER.cpp"
 #include "RenderModels.cpp"
 #include "RenderBrushes.cpp"
-#include "RenderAdding.cpp"
+#include "RenderAdding.pass4.cpp"
 
 extern FLOAT wld_fEdgeOffsetI;
 extern FLOAT wld_fEdgeAdjustK;
@@ -579,6 +579,13 @@ static void Sam3DSRsEnd( unsigned long long ullAll)
   CPrintF( "SAM3DS B50 RSPLIT2 n=%d sectors=%d/f sector_geo=%.1f sector_ents=%.1f bg=%.1f ms/frame\n",
            (int)_ctRsFrames, (int)(_ctRsSectors/_ctRsFrames),
            _ullRsSecGeo*dK, _ullRsSecEnt*dK, _ullRsBg*dK);
+#if SAM_LAZY_PLANES_MODE==1
+  CPrintF("SAM3DS LAZYPLANES sectors=%u total=%u used=%u foreign=%u mismatch=%u usedTicks=%llu\n",
+     samPass5PlaneSectors,samPass5PlaneTotal,samPass5PlaneUsed,
+     samPass5PlaneMiss,samPass5PlaneMismatch,samPass5PlaneBakeTicks);
+  samPass5PlaneSectors=samPass5PlaneTotal=samPass5PlaneUsed=samPass5PlaneMiss=samPass5PlaneMismatch=0;
+  samPass5PlaneBakeTicks=0;
+#endif
   _ullRsVis = _ullRsMdl = _ullRsPrt = _ullRsFlr = _ullRsAll = 0;
   _ullRsPortal = _ullRsInit = 0;
   _ullRsSecGeo = _ullRsSecEnt = _ullRsBg = 0; _ctRsSectors = 0;

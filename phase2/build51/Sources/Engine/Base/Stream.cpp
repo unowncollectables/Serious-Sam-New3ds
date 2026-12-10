@@ -14,6 +14,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA. */
 
 #include "Engine/StdH.h"
+#ifdef PLATFORM_3DS
+#include <Engine/Base/ReadWindow_CTR.h>
+#endif
+#ifdef PLATFORM_3DS
+#include <exception>
+#endif
+
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -33,6 +40,17 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <Engine/Base/ListIterator.inl>
 #include <Engine/Base/ProgressHook.h>
 #include <Engine/Base/Unzip.h>
+#ifdef PLATFORM_3DS
+#include <Engine/Base/Sam3DSArchiveDirectWindow.h>
+#include <cstdlib>
+static constexpr INDEX SAM3DS_STORED_ZIP_WINDOW = -2;
+static constexpr INDEX SAM3DS_DEFLATE_ZIP_WINDOW = -3;
+static constexpr INDEX SAM3DS_HEAP_ZIP_BUFFER = -4;
+static bool Sam3DSZipUsesWindow(INDEX owner)
+{
+  return owner==SAM3DS_STORED_ZIP_WINDOW || owner==SAM3DS_DEFLATE_ZIP_WINDOW;
+}
+#endif
 #include <Engine/Base/CRC.h>
 #include <Engine/Base/Shell.h>
 #include <Engine/Base/FileSystem.h>
@@ -667,6 +685,40 @@ BOOL CTStream::PointerInStream(void* pPointer)
 /////////////////////////////////////////////////////////////////////////////
 // filename dictionary operations
 
+#ifdef PLATFORM_3DS
+namespace {
+struct SaveDictionarySeed38 {
+  char path[256];
+  SLONG offset;
+  INDEX count;
+  uint16_t indexes[1024];
+  char names[32*1024];
+};
+SaveDictionarySeed38 sam3ds_saveSeed38{};
+}
+void Sam3DSClearSaveSeed38() {sam3ds_saveSeed38.count=0;}
+void Sam3DSRememberSaveSeed38(const CTFileName &world,SLONG offset,CTStream &loaded)
+{
+  Sam3DSClearSaveSeed38();
+  auto &c=sam3ds_saveSeed38;
+  const size_t pathLen=strlen((const char*)world);
+  const INDEX count=loaded.strm_afnmDictionary.Count();
+  if (!pathLen || pathLen>=sizeof(c.path) || offset<=0 || count<=0 || count>1024) return;
+  size_t bytes=0;
+  for(INDEX i=0;i<count;++i) {
+    const char *name=(const char*)loaded.strm_afnmDictionary[i];
+    const size_t n=strlen(name)+1;
+    if (n>sizeof(c.names)-bytes) return;
+    c.indexes[i]=(uint16_t)bytes;
+    memcpy(c.names+bytes,name,n);
+    bytes+=n;
+  }
+  memcpy(c.path,(const char*)world,pathLen+1);
+  c.offset=offset;
+  c.count=count;
+  CPrintF("SAM3DS SAVE_DICT seed names=%d bytes=%u\n",(int)count,(unsigned)bytes);
+}
+#endif
 // enable dictionary in writable file from this point
 void CTStream::DictionaryWriteBegin_t(const CTFileName &fnmImportFrom, SLONG slImportOffset)
 {
@@ -677,13 +729,46 @@ void CTStream::DictionaryWriteBegin_t(const CTFileName &fnmImportFrom, SLONG slI
 
   // if importing an existing dictionary to start with
   if (fnmImportFrom!="") {
-    // open that file
+    // open that file (save-side diagnostics only)
+#ifdef PLATFORM_3DS
+    const bool saving=CTFileName(GetDescription()).FileExt()==".sav";
+    const auto &seed=sam3ds_saveSeed38;
+    const bool useSeed=saving && seed.count>0 && seed.offset==slImportOffset
+        && strcmp(seed.path,(const char*)fnmImportFrom)==0;
+    if (useSeed) {
+      strm_afnmDictionary.Push(seed.count);
+      for(INDEX i=0;i<seed.count;++i) {
+        strm_afnmDictionary[i]=CTFileName(CTString(seed.names+seed.indexes[i]));
+        strm_afnmDictionary[i].fnm_pserPreloaded=NULL;
+        strm_ntDictionary.Add(&strm_afnmDictionary[i]);
+      }
+      CPrintF("SAM3DS SAVE_DICT seed-hit names=%d\n",(int)seed.count);
+    } else
+#endif
+    {
+#ifdef PLATFORM_3DS
+    Sam3DSWindowedFileReader strmOther;
+    if (saving) CPrintF("SAM3DS SAVE_DICT import-open\n");
+#else
     CTFileStream strmOther;
+#endif
     strmOther.Open_t(fnmImportFrom);
-    // read the dictionary in that stream
+    // Save keeps its ordinary imported dictionary and offsets, but
+    // nearby header lookups share a cache instead of reading the SD
+    // one field at a time. Other stream users retain stock behavior.
+#ifdef PLATFORM_3DS
+    if (saving)
+      strmOther.EnableWindow();
+    if (saving) CPrintF("SAM3DS SAVE_DICT import-read\n");
+#endif
     strmOther.ReadDictionary_intenal_t(slImportOffset);
+#ifdef PLATFORM_3DS
+    if (saving) CPrintF("SAM3DS SAVE_DICT import-complete mode=%d reads=%u logical=%llu\n",
+      (int)strmOther.IsWindowed(),strmOther.FillCount(),strmOther.CopiedBytes());
+#endif
     // copy the dictionary here
     CopyDictionary(strmOther);
+    }
     // write dictionary importing data
     WriteID_t("DIMP");  // dictionary import
     *this<<fnmImportFrom<<slImportOffset;
@@ -961,10 +1046,14 @@ CTFileStream::CTFileStream(void)
   fstrm_bReadOnly = TRUE;
 #ifdef PLATFORM_3DS
   fstrm_bAtomicPending = FALSE;
+  fstrm_bSaveFailed = FALSE;
 #endif
   fstrm_iZipHandle = -1;
   fstrm_iZipLocation = 0;
   fstrm_pubZipBuffer = NULL;
+#ifdef PLATFORM_3DS
+  fstrm_iBorrowedZip = -1;
+#endif
 #if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)  // SAM3DS B47: buffered saves
   fstrm_pubBuf = NULL;
   fstrm_slBufSize = fstrm_slBufCap = 0;
@@ -1022,24 +1111,67 @@ void CTFileStream::Open_t(const CTFileName &fnFileName, CTStream::OpenMode om/*=
       // open from zip
       fstrm_iZipHandle = UNZIPOpen_t(fnmFullFileName);
       fstrm_slZipSize = UNZIPGetSize(fstrm_iZipHandle);
-      // load the file from the zip in the buffer
-      fstrm_pubZipBuffer = new UBYTE[fstrm_slZipSize];
-      // SAM3DS B19 sub-timer: time the slurp (inflate lives inside
-      // this call) and count the bytes it produced.
+      // Read-only stream: borrow a complete prefetched entry where
+      // available instead of allocating and copying its full contents.
 #ifdef PLATFORM_3DS
-      {
-        const unsigned long long ullT0 =
-          (unsigned long long)svcGetSystemTick();
-        UNZIPReadBlock_t(fstrm_iZipHandle, fstrm_pubZipBuffer, 0, fstrm_slZipSize);
-        /* SAM3DS B35 (patch 42, audit R10): atomic adds --
-         * these STREAMTIMER counters are mutated from every
-         * loading thread and plain += lost increments. */
-        __sync_fetch_and_add( &sam3ds_ullStreamInflateTicks,
-          (unsigned long long)svcGetSystemTick() - ullT0);
-        __sync_fetch_and_add( &sam3ds_ullStreamSlurpBytes,
-          (unsigned long long)fstrm_slZipSize);
+      const unsigned long long t0=(unsigned long long)svcGetSystemTick();
+      fstrm_pubZipBuffer=Sam3DSRABorrow(fstrm_iZipHandle,fstrm_slZipSize,fstrm_iBorrowedZip);
+      fstrm_iZipLocation=0;
+      if (!fstrm_pubZipBuffer && fstrm_slZipSize>=512*1024
+          && Sam3DSZipIsStored(fstrm_iZipHandle)) {
+        // Large uncompressed archive entries do not need to occupy a
+        // contiguous heap allocation. In particular, level music may
+        // open after the map loads on an already fragmented heap.
+        fstrm_pubZipBuffer=reinterpret_cast<UBYTE *>(new Sam3DSArchiveDirectWindow);
+        fstrm_iBorrowedZip=SAM3DS_STORED_ZIP_WINDOW;
+        static unsigned reported=0;
+        if (__atomic_fetch_add(&reported,1u,__ATOMIC_RELAXED)<16u) {
+          CPrintF("SAM3DS STORED_WINDOW bytes=%ld entry=%s\n",
+                 (long)fstrm_slZipSize,(const char*)fnmFullFileName);
+        }
+      } else if (!fstrm_pubZipBuffer) {
+        if (fstrm_slZipSize>=256*1024) {
+          // Keep full reads fast when their optional scratch fits,
+          // including smaller entries. Dunes failed requesting
+          // 393,312 bytes, so do not use fatal new[] for that range.
+          // The complete inflate is still the normal fast path. If
+          // the app heap is fragmented, a large archive scratch
+          // buffer is optional, not a reason to terminate the game.
+          const char *const pathname=(const char *)fnmFullFileName;
+          const size_t namelen=std::strlen(pathname);
+          const bool isTexture=fstrm_slZipSize>=512*1024 && namelen>=4
+               && stricmp(pathname+namelen-4,".tex")==0;
+          extern bool Sam3DSIsTextureTransition(void);
+          // Avoid holding both a medium-to-large decoded entry and its
+          // even larger pixels in fragmented heap during a tight map load.
+          const bool pressureTexture=isTexture && fstrm_slZipSize<1024*1024
+               && Sam3DSIsTextureTransition() && linearSpaceFree()<36*1024*1024;
+          const bool streamTexture=isTexture && (fstrm_slZipSize>=1024*1024 || pressureTexture);
+          fstrm_pubZipBuffer=streamTexture ? NULL :
+            static_cast<UBYTE *>(std::malloc((size_t)fstrm_slZipSize));
+          if (fstrm_pubZipBuffer) {
+            fstrm_iBorrowedZip=SAM3DS_HEAP_ZIP_BUFFER;
+          } else {
+            fstrm_pubZipBuffer=reinterpret_cast<UBYTE *>(new Sam3DSArchiveDirectWindow);
+            fstrm_iBorrowedZip=Sam3DSZipIsStored(fstrm_iZipHandle)
+              ? SAM3DS_STORED_ZIP_WINDOW : SAM3DS_DEFLATE_ZIP_WINDOW;
+            static unsigned directReports=0;
+            if (!streamTexture || __atomic_fetch_add(&directReports,1u,__ATOMIC_RELAXED)<16u)
+              CPrintF("SAM3DS DEFLATE_WINDOW bytes=%ld entry=%s reason=%s\n",
+                    (long)fstrm_slZipSize,(const char*)fnmFullFileName,
+                    pressureTexture ? "direct-pressure-texture" : streamTexture ? "direct-large-texture" : "heap-fragmentation");
+          }
+        } else {
+          fstrm_pubZipBuffer = new UBYTE[fstrm_slZipSize];
+        }
+        if (!Sam3DSZipUsesWindow(fstrm_iBorrowedZip))
+          UNZIPReadBlock_t(fstrm_iZipHandle, fstrm_pubZipBuffer, 0, fstrm_slZipSize);
       }
+      __sync_fetch_and_add(&sam3ds_ullStreamInflateTicks,(unsigned long long)svcGetSystemTick()-t0);
+      if (!Sam3DSZipUsesWindow(fstrm_iBorrowedZip))
+        __sync_fetch_and_add(&sam3ds_ullStreamSlurpBytes,(unsigned long long)fstrm_slZipSize);
 #else
+      fstrm_pubZipBuffer = new UBYTE[fstrm_slZipSize];
       UNZIPReadBlock_t(fstrm_iZipHandle, fstrm_pubZipBuffer, 0, fstrm_slZipSize);
 #endif
     // if it is a physical file
@@ -1159,6 +1291,7 @@ void CTFileStream::Create_t(const CTFileName &fnFileName,
     if (fstrm_pFile != NULL) {
       fstrm_fnmAtomicTarget = fnmFullFileName;
       fstrm_bAtomicPending = TRUE;
+      fstrm_bSaveFailed = FALSE;
     }
   }
 #else
@@ -1178,7 +1311,13 @@ void CTFileStream::Create_t(const CTFileName &fnFileName,
   // add this newly created file into opened stream list
   SAM3DS_STREAMLIST_LOCK(); _plhOpenedStreams->AddTail( strm_lnListNode); SAM3DS_STREAMLIST_UNLOCK();
 
-#if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)  // SAM3DS B47: buffered saves
+#ifdef PLATFORM_3DS
+  // A fixed-size stdio window coalesces small writes while still
+  // allowing dictionary backpatch seeks. Never allocate the whole
+  // save as a single growing block in a fragmented play-session heap.
+  if (cm==CreateMode::CM_BINARY_BUFFERED)
+    setvbuf(fstrm_pFile,NULL,_IOFBF,128*1024);
+#elif defined(PLATFORM_PSVITA)
   if (cm == CreateMode::CM_BINARY_BUFFERED)
   {
     // buffer output streams to reduce filesystem accesses, which are extremely slow in larger amounts on the Vita
@@ -1223,42 +1362,54 @@ void CTFileStream::Close(void)
     }
 #endif
 #ifdef PLATFORM_3DS
+    BOOL bCanCommit=FALSE;
     if (fstrm_bAtomicPending) {
-      // flush stdio, then ask the OS to commit before the
-      // rename makes this generation the live one.
-      fflush(fstrm_pFile);
-      const int iSyncRc = fsync(fileno(fstrm_pFile));
-      static BOOL bSyncLogged = FALSE;
-      if (!bSyncLogged) {
-        bSyncLogged = TRUE;
-        CPrintF("SAM3DS B36 S1 fsync rc=%d errno=%d (stub finding recorded)\n",
-                iSyncRc, (int)errno);
+      bCanCommit=!fstrm_bSaveFailed && std::uncaught_exceptions()==0;
+      if (fflush(fstrm_pFile)!=0 || ferror(fstrm_pFile)) bCanCommit=FALSE;
+      if (bCanCommit) {
+        const int rc=fsync(fileno(fstrm_pFile));
+        const int err=errno;
+        // Some libctru SD drivers do not support fsync for stdio
+        // handles. Treat genuine device errors as a failed write.
+        if (rc!=0 && err!=ENOSYS && err!=ENOTSUP && err!=EINVAL) bCanCommit=FALSE;
+        static BOOL reported=FALSE;
+        if (!reported) {
+          reported=TRUE;
+          CPrintF("SAM3DS SAVE fsync rc=%d errno=%d\n",rc,rc?err:0);
+        }
       }
     }
+    if (fclose(fstrm_pFile)!=0) bCanCommit=FALSE;
+#else
+    fclose(fstrm_pFile);
 #endif
-    // close file
-    fclose( fstrm_pFile);
-    fstrm_pFile = NULL;
+    fstrm_pFile=NULL;
 #ifdef PLATFORM_3DS
     if (fstrm_bAtomicPending) {
-      fstrm_bAtomicPending = FALSE;
-      // The rename dance (FAT rename will not replace an
-      // existing destination, so generations rotate by name):
-      //   target.bak <- target (previous generation kept)
-      //   target     <- target.tmp (the generation just closed)
-      // Any failure leaves the previous generation in place
-      // under one of the two names; Open_t falls back to .bak.
-      CTString strTarget = (const char *)fstrm_fnmAtomicTarget;
-      CTString strTmp = strTarget;  strTmp += ".tmp";
-      CTString strBak = strTarget;  strBak += ".bak";
-      remove((const char *)strBak);
-      rename((const char *)strTarget, (const char *)strBak);
-      if (rename((const char *)strTmp, (const char *)strTarget) != 0) {
-        // restore the previous generation as the live file
-        rename((const char *)strBak, (const char *)strTarget);
-        remove((const char *)strTmp);
-        CPrintF("SAM3DS B36 S1 atomic rename FAILED for %s -- previous generation restored\n",
-                (const char *)strTarget);
+      fstrm_bAtomicPending=FALSE;
+      CTString target=(const char*)fstrm_fnmAtomicTarget;
+      CTString tmp=target; tmp+=".tmp";
+      CTString bak=target; bak+=".bak";
+      BOOL movedOld=FALSE;
+      if (bCanCommit) {
+        // If a previous interrupted rotation left only the backup,
+        // don't discard it before the new generation is in place.
+        const int haveTarget=access((const char*)target,F_OK);
+        if (haveTarget==0) {
+          if (remove((const char*)bak)!=0 && errno!=ENOENT) bCanCommit=FALSE;
+          if (bCanCommit) {
+            movedOld=rename((const char*)target,(const char*)bak)==0;
+            bCanCommit=movedOld;
+          }
+        } else if (errno!=ENOENT) bCanCommit=FALSE;
+      }
+      if (bCanCommit && rename((const char*)tmp,(const char*)target)!=0) bCanCommit=FALSE;
+      if (!bCanCommit) {
+        if (movedOld) rename((const char*)bak,(const char*)target);
+        remove((const char*)tmp);
+        fstrm_bSaveFailed=TRUE;
+        CPrintF("SAM3DS SAVE not committed for %s; previous generation retained\n",
+                (const char*)target);
       }
     }
 #endif
@@ -1267,7 +1418,20 @@ void CTFileStream::Close(void)
     // close zip entry
     UNZIPClose(fstrm_iZipHandle);
     fstrm_iZipHandle = -1;
+#ifdef PLATFORM_3DS
+    if (Sam3DSZipUsesWindow(fstrm_iBorrowedZip)) {
+      delete reinterpret_cast<Sam3DSArchiveDirectWindow *>(fstrm_pubZipBuffer);
+      fstrm_iBorrowedZip=-1;
+    } else if (fstrm_iBorrowedZip==SAM3DS_HEAP_ZIP_BUFFER) {
+      std::free(fstrm_pubZipBuffer);
+      fstrm_iBorrowedZip=-1;
+    } else if (fstrm_iBorrowedZip>=0) {
+      Sam3DSRARelease(fstrm_iBorrowedZip);
+      fstrm_iBorrowedZip=-1;
+    } else
+#endif
     delete[] fstrm_pubZipBuffer;
+    fstrm_pubZipBuffer=NULL;
     // SAM3DS B35 (patch 42, audit R10): atomic decrement.
     __sync_fetch_and_sub( &_ulVirtuallyAllocatedSpace, fstrm_slZipSize);
     //CPrintF("Freed virtual memory with size ^c00ff00%d KB^C (now %d KB)\n", (fstrm_slZipSize / 1000), (_ulVirtuallyAllocatedSpace / 1000));
@@ -1331,6 +1495,36 @@ struct Sam3DSTkReadTimer {
 void CTFileStream::Read_t(void *pvBuffer, SLONG slSize)
 {
 #ifdef PLATFORM_3DS
+  if (Sam3DSZipUsesWindow(fstrm_iBorrowedZip)) {
+    auto &page=*reinterpret_cast<Sam3DSArchiveDirectWindow *>(fstrm_pubZipBuffer);
+    if (slSize<=64 && page.CopyIfResident(pvBuffer,fstrm_iZipLocation,slSize)) {
+      Sam3DSWitnessTickNoteTinyResidentRead((INDEX)slSize);
+    } else {
+      Sam3DSTkReadTimer timer(slSize);
+      if (!page.Read(pvBuffer,fstrm_slZipSize,fstrm_iZipLocation,slSize,
+          [this](UBYTE *dst,SLONG at,SLONG count) {
+            if (fstrm_iBorrowedZip==SAM3DS_STORED_ZIP_WINDOW)
+              Sam3DSZipReadStoredExact_t(fstrm_iZipHandle,dst,at,count);
+            else
+              Sam3DSZipReadDeflateExact_t(fstrm_iZipHandle,dst,at,count);
+          })) {
+        Throw_t(TRANS("Archive window read is outside the entry"));
+      }
+    }
+    fstrm_iZipLocation+=slSize;
+    return;
+  }
+  // Never subsample actual storage reads or out-of-range requests.
+  // An in-range scalar memcpy from this already-inflated archive
+  // contributes bytes, with the witness timestamp amortized.
+  if (fstrm_iZipHandle!=-1 && fstrm_pubZipBuffer && slSize>0 && slSize<=64
+      && fstrm_iZipLocation>=0 && slSize<=fstrm_slZipSize
+      && fstrm_iZipLocation<=fstrm_slZipSize-slSize) {
+    Sam3DSWitnessTickNoteTinyResidentRead((INDEX)slSize);
+    memcpy(pvBuffer,fstrm_pubZipBuffer+fstrm_iZipLocation,slSize);
+    fstrm_iZipLocation+=slSize;
+    return;
+  }
   Sam3DSTkReadTimer sam3dsTkReadTimer( slSize);
 #endif
   if(fstrm_iZipHandle != -1) {
@@ -1393,12 +1587,29 @@ void CTFileStream::Write_t(const void *pvBuffer, SLONG slSize)
   }
 #endif
 
+#ifdef PLATFORM_3DS
+  if (slSize>0 && fwrite(pvBuffer,1,slSize,fstrm_pFile)!=(size_t)slSize) {
+    fstrm_bSaveFailed=TRUE;
+    Throw_t(TRANS("Write failed: %s"),strerror(errno));
+  }
+#else
   fwrite(pvBuffer, slSize, 1, fstrm_pFile);
+#endif
 }
 
 /* Seek in stream. */
 void CTFileStream::Seek_t(SLONG slOffset, enum SeekDir sd)
 {
+#ifdef PLATFORM_3DS
+  if (Sam3DSZipUsesWindow(fstrm_iBorrowedZip)) {
+    const long long base=(sd==SD_CUR)?fstrm_iZipLocation:(sd==SD_END?fstrm_slZipSize:0);
+    const long long dest=base+slOffset;
+    if (dest<-0x80000000LL || dest>0x7fffffffLL)
+      Throw_t(TRANS("Archive window seek is outside the representable range"));
+    fstrm_iZipLocation=(INDEX)dest;
+    return;
+  }
+#endif
   if(fstrm_iZipHandle != -1) {
     switch(sd) {
     case SD_BEG: fstrm_iZipLocation = slOffset; break;
@@ -1420,7 +1631,14 @@ void CTFileStream::Seek_t(SLONG slOffset, enum SeekDir sd)
       return;
     }
 #endif
+#ifdef PLATFORM_3DS
+    if (fseek(fstrm_pFile,slOffset,sd)!=0 && !fstrm_bReadOnly) {
+      fstrm_bSaveFailed=TRUE;
+      Throw_t(TRANS("Save seek failed: %s"),strerror(errno));
+    }
+#else
     fseek(fstrm_pFile, slOffset, sd);
+#endif
   }
 }
 

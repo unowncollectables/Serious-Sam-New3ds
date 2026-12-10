@@ -37,7 +37,10 @@ extern void CTR_BottomUIBegin( void);
 extern void CTR_BottomUIQuad( FLOAT fX0, FLOAT fY0, FLOAT fX1, FLOAT fY1,
                               FLOAT fR, FLOAT fG, FLOAT fB, FLOAT fA);
 extern void CTR_BottomUIText( const char *strText, FLOAT fX, FLOAT fY, FLOAT fScale);
-extern void CTR_BottomUIEnd( void);
+extern bool CTR_BottomUIEnd(unsigned *puPaintEpoch);
+extern unsigned CTR_BottomPaintEpoch(void);
+extern bool CTR_BottomRetainStatus(unsigned uEpoch);
+
 
 // libctru touch read, declared locally (same reason as above).
 struct TKTouchPos { unsigned short px; unsigned short py; };
@@ -209,8 +212,45 @@ static const char *TK_AimStyleName(void)
   default: return "AIM: STICKS";
   }
 }
-FLOAT _sam3ds_fTouchAimDX = 0.0f;
-FLOAT _sam3ds_fTouchAimDY = 0.0f;
+// The SDL timer and render prescan can both create an action. Make
+// the two axes a single transfer: either consumer gets the entire
+// sample once, never a torn pair or a delta reset by the other reader.
+namespace {
+struct Sam3DSTouchAimMailbox {
+  unsigned int state=0;
+  static_assert(sizeof(state)==4 && __atomic_always_lock_free(4,0),
+                "Need an indivisible non-blocking 32-bit input packet");
+  static int Decode(unsigned int bits) {
+    bits &= 0xffffu;
+    return int(bits & 0x7fffu) - int(bits & 0x8000u);
+  }
+  static unsigned int Encode(int x,int y) {
+    return (unsigned(x)&0xffffu)|((unsigned(y)&0xffffu)<<16);
+  }
+  static int Bound(int n) {
+    return n < -32768 ? -32768 : n>32767 ? 32767 : n;
+  }
+  void Add(int x,int y) {
+    unsigned int old=__atomic_load_n(&state,__ATOMIC_RELAXED);
+    unsigned int packed;
+    do {
+      packed=Encode(Bound(Decode(old)+x),Bound(Decode(old>>16)+y));
+    } while(!__atomic_compare_exchange_n(&state,&old,packed,true,
+               __ATOMIC_RELAXED,__ATOMIC_RELAXED));
+  }
+  unsigned int Take() {
+    return __atomic_exchange_n(&state,0u,__ATOMIC_RELAXED);
+  }
+};
+Sam3DSTouchAimMailbox tk_aimMailbox;
+}
+void Sam3DSConsumeTouchAim(FLOAT &dx,FLOAT &dy)
+{
+  const unsigned int sample=tk_aimMailbox.Take();
+  const int x=Sam3DSTouchAimMailbox::Decode(sample);
+  const int y=Sam3DSTouchAimMailbox::Decode(sample>>16);
+  dx=(FLOAT)x;dy=(FLOAT)y;
+}
 FLOAT sam3ds_fTouchAimSpeed = 0.35f;
 static BOOL tk_bAimDrag = FALSE;
 static int  tk_iAimLastX = 0, tk_iAimLastY = 0;
@@ -439,25 +479,52 @@ static void TK_DrawTabQuad(void)
   CTR_BottomUIQuad( TK_TAB_X0, TK_TAB_Y0, TK_TAB_X1, TK_TAB_Y1, TK_COL_ACCENT, 1);
 }
 
+extern void CTR_BottomUIUseSmooth(void);
+extern FLOAT CTR_BottomUITextWidth(const char* text, FLOAT scale);
+static void TK_SmoothCentered(const char* text,FLOAT x0,FLOAT x1,FLOAT y0,FLOAT y1,FLOAT scale)
+{
+  CTR_BottomUIText(text,x0+(x1-x0-CTR_BottomUITextWidth(text,scale))*0.5f,
+                   y0+(y1-y0-5.0f*scale)*0.5f,scale);
+}
+static void TK_DrawAimStatus(void)
+{
+  CTR_BottomUIUseSmooth();
+  const INDEX mode = _sam3ds_iAimStyle;
+  const BOOL bStylus = _sam3ds_bTouchAim;
+  // Static input briefing. No touch hitbox: SELECT is the hardware key;
+  // in stylus modes the entire panel can still receive aim drags.
+  CTR_BottomUIQuad( 0, 0, 320, 240, .10f, .075f, .055f, 1);
+  CTR_BottomUIQuad( 12, 34, 308, 36, .77f, .43f, .15f, 1);
+  CTR_BottomUIQuad( 12, 46, 308, 148, .165f, .12f, .085f, 1);
+  CTR_BottomUIQuad( 12, 46, 15, 148, .77f, .43f, .15f, 1);
+  CTR_BottomUIQuad( 12, 213, 308, 234, .28f, .185f, .105f, 1);
+  CTR_BottomUIText( "SERIOUS SAM", 12, 11, 3.0f);
+  CTR_BottomUIText( "CONTROLS", 244, 16, 2.0f);
+  TK_SmoothCentered( mode==1 ? "RIGHT-HAND STYLUS" :
+                   mode==2 ? "LEFT-HAND STYLUS" : "DUAL STICKS",
+                   16, 308, 51, 80, 3.0f);
+  TK_SmoothCentered( bStylus ? "DRAG TO AIM" : "C-STICK TO AIM",
+                   16, 308, 86, 141, 3.0f);
+  CTR_BottomUIText( mode==2 ? "C-STICK   MOVE" : "CIRCLE PAD   MOVE",
+                    16, 160, 2.0f);
+  CTR_BottomUIText( mode==1 ? "L FIRE   ZL JUMP" :
+                    mode==2 ? "R FIRE   ZR JUMP" : "R FIRE   A JUMP",
+                    16, 185, 2.0f);
+  CTR_BottomUIText( "DEFAULTS", 244, 163, 2.0f);
+  TK_SmoothCentered( "PRESS SELECT TO CHANGE AIM", 12, 308, 213, 234, 2.0f);
+}
+
 static void TK_DrawStatus(void)
 {
+  if (strcmp( TouchKB_StatusText(), "IN GAME") == 0) {
+    TK_DrawAimStatus();
+    return;
+  }
   CTR_BottomUIQuad( 0, 0, 320, 240, TK_COL_TRACK, 1);
   TK_DrawTabQuad();
   CTR_BottomUIText( "SERIOUS SAM", 16, 48, 3.0f);
   CTR_BottomUIText( TouchKB_StatusText(), 16, 96, 2.0f);
-  if (strcmp( TouchKB_StatusText(), "IN GAME") == 0) {
-    // B48: in game the bottom screen is the stylus aim pad
-    CTR_BottomUIText( TK_AimStyleName(), 16, 136, 2.0f);
-    if (_sam3ds_iAimStyle==1) {
-      CTR_BottomUIText( "L fire  ZL jump  D-pad: use/duck/weapons", 16, 168, 1.0f);
-    } else if (_sam3ds_iAimStyle==2) {
-      CTR_BottomUIText( "C-stick move  R fire  ZR jump", 16, 168, 1.0f);
-    }
-    if (_sam3ds_bTouchAim) CTR_BottomUIText( "drag here to aim", 16, 192, 1.5f);
-    TK_TextCentered( "SEL:AIM", TK_TAB_X0, TK_TAB_X1, TK_TAB_Y0, TK_TAB_Y1, 2.0f);
-  } else {
-    TK_TextCentered( "SEL:KB", TK_TAB_X0, TK_TAB_X1, TK_TAB_Y0, TK_TAB_Y1, 2.0f);
-  }
+  TK_TextCentered( "SEL:KB", TK_TAB_X0, TK_TAB_X1, TK_TAB_Y0, TK_TAB_Y1, 2.0f);
 }
 
 static BOOL TK_KeyLit( const TKKeyDef *pKey)
@@ -710,7 +777,7 @@ void TouchKB_Frame(void)
       // B48: in game, SELECT switches the aiming style
       _sam3ds_iAimStyle = (_sam3ds_iAimStyle+1)%3;
       _sam3ds_bTouchAim = (_sam3ds_iAimStyle!=0);
-      _sam3ds_fTouchAimDX = _sam3ds_fTouchAimDY = 0.0f;
+      (void)tk_aimMailbox.Take();
       CPrintF( "SAM3DS B49 AIMSTYLE %d %s\n", (int)_sam3ds_iAimStyle, TK_AimStyleName());
     }
     Sam3DSWitnessStamp( TK_WP_ARB_OUT);
@@ -731,8 +798,9 @@ void TouchKB_Frame(void)
       const int iDX = (int)touch.px - tk_iAimLastX;
       const int iDY = (int)touch.py - tk_iAimLastY;
       if (iDX > -64 && iDX < 64 && iDY > -64 && iDY < 64) {
-        _sam3ds_fTouchAimDX += (FLOAT)iDX;
-        _sam3ds_fTouchAimDY += (FLOAT)iDY;
+        if(iDX || iDY) {
+          tk_aimMailbox.Add(iDX,iDY);
+        }
       }
     }
     tk_bAimDrag = bTouch;
@@ -740,7 +808,7 @@ void TouchKB_Frame(void)
     if (!bTouch && tk_bTouchWas) TK_TouchUp();
   } else if (tk_bAimDrag) {
     tk_bAimDrag = FALSE;
-    _sam3ds_fTouchAimDX = _sam3ds_fTouchAimDY = 0.0f;
+    (void)tk_aimMailbox.Take();
   } else if (bTouch && !tk_bTouchWas) {
     tk_iTouchFrames = 0;
     TK_TouchDown( touch.px, touch.py);
@@ -754,12 +822,39 @@ void TouchKB_Frame(void)
   }
   tk_bTouchWas = bTouch;
 
-  // draw the active surface
+  // Input above is independent of drawing. Only the static in-game
+  // status panel can be retained: menus and the keyboard still draw
+  // every frame. Repaint on controls/target/resume changes and at least
+  // once every 30 main-loop passes as a conservative display refresh.
+  static unsigned uLastEpoch = 0;
+  static ULONG ulLastPaintFrame = 0;
+  static INDEX iLastAim = -1;
+  static BOOL bLastTouchAim = FALSE;
+  const bool bStatusOnly = !tk_bActive && strcmp(TouchKB_StatusText(), "IN GAME")==0;
+  if( !bStatusOnly) iLastAim = -1;
+  const unsigned uEpoch = CTR_BottomPaintEpoch();
+  if( bStatusOnly && uEpoch==uLastEpoch && iLastAim==_sam3ds_iAimStyle
+      && bLastTouchAim==_sam3ds_bTouchAim && tk_ulFrame-ulLastPaintFrame<30
+      && CTR_BottomRetainStatus(uEpoch)) return;
+
   CTR_BottomUIBegin();
   if (tk_bActive) {
     TK_DrawKB();
   } else {
     TK_DrawStatus();
   }
-  CTR_BottomUIEnd();
+  unsigned uPaintEpoch=0;
+  const bool bPainted=CTR_BottomUIEnd(&uPaintEpoch);
+  if( bStatusOnly) {
+    // Record the token of this real target mark, never a concurrent
+    // restore notification nor an unsuccessful frame-open.
+    if( bPainted) {
+      uLastEpoch = uPaintEpoch;
+      ulLastPaintFrame = tk_ulFrame;
+      iLastAim = _sam3ds_iAimStyle;
+      bLastTouchAim = _sam3ds_bTouchAim;
+    } else {
+      iLastAim = -1;
+    }
+  }
 }

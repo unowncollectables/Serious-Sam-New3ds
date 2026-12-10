@@ -15,6 +15,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #include <Engine/StdH.h>
 
+#ifdef PLATFORM_3DS
+#include <Engine/Base/ReadWindow_CTR.h>
+#include <Engine/Base/SaveWriteWindow_CTR.h>
+#include <unistd.h>
+#endif
+
 #include <Engine/Build.h>
 #include <Engine/Base/Console.h>
 #include <Engine/Base/CRCTable.h>
@@ -1128,6 +1134,49 @@ void CNetworkLibrary::StartPeerToPeer_t(const CTString &strSessionName,
   CPrintF( TRANS("  started.\n"));
 }
 
+#ifdef PLATFORM_3DS
+class Sam3DSWindowedSaveFile34 final : public CTFileStream {
+  static constexpr unsigned capacity=64*1024;
+  uint8_t *bytes;
+  struct Storage {
+    Sam3DSWindowedSaveFile34 &self;
+    void Seek(int to) {
+      self.CTFileStream::Seek_t(to,SD_BEG);
+      if (self.CTFileStream::GetPos_t()!=to)
+        ThrowF_t(TRANS("Could not seek while saving"));
+    }
+    void Write(const void *p,int n) { self.CTFileStream::Write_t(p,n); }
+  } storage;
+  Sam3DSSaveTail<Storage,capacity> writer;
+public:
+  explicit Sam3DSWindowedSaveFile34(bool fast)
+    : bytes(fast?(uint8_t*)std::malloc(capacity):nullptr),storage{*this},writer(storage,bytes,
+      8192) {}
+  ~Sam3DSWindowedSaveFile34() override {std::free(bytes);}
+  bool WindowEnabled() const {return bytes!=nullptr;}
+  unsigned WindowSeeks() const {return writer.Seeks();}
+  unsigned WindowWrites() const {return writer.Writes();}
+  void FinishWindow_t() {if(bytes)writer.Flush();}
+  SLONG GetPos_t() override {return bytes?writer.Position():CTFileStream::GetPos_t();}
+  SLONG GetStreamSize() override {return bytes?writer.Size():CTFileStream::GetStreamSize();}
+  BOOL AtEOF() override {return bytes?writer.Position()>=writer.Size():CTFileStream::AtEOF();}
+  void SetPos_t(SLONG at) override {Seek_t(at,SD_BEG);}
+  void Seek_t(SLONG off,SeekDir dir) override {
+    if(!bytes){CTFileStream::Seek_t(off,dir);return;}
+    const long long base=(dir==SD_CUR)?writer.Position():((dir==SD_END)?writer.Size():0);
+    if(!writer.Seek(base+off))ThrowF_t(TRANS("Invalid seek while saving"));
+  }
+  void Write_t(const void *data,SLONG n) override {
+    if(!bytes){CTFileStream::Write_t(data,n);return;}
+    if(!writer.Write(data,n))ThrowF_t(TRANS("Save is too large"));
+  }
+  void Read_t(void *out,SLONG n) override {
+    if(!bytes){CTFileStream::Read_t(out,n);return;}
+    ThrowF_t(TRANS("Unexpected read from output save stream"));
+  }
+};
+#endif
+
 /*
  * Save the game.
  */
@@ -1154,22 +1203,36 @@ void CNetworkLibrary::Save_t(const CTFileName &fnmGame) // throw char *
 #endif
   // create the file
   {
+#ifdef PLATFORM_3DS
+  // Bounded hot tail preserves the existing atomic save envelope while
+  // coalescing same-page entity length patches.
+  Sam3DSWindowedSaveFile34 strmFile(true);
+#else
   CTFileStream strmFile;
+#endif
 #if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
-  // write saves entirely in memory, then flush them to FS, because I/O is slow
+  // Buffer saves, using bounded stdio on 3DS rather than a whole-save heap block.
   strmFile.Create_t(fnmGame, CTStream::CreateMode::CM_BINARY_BUFFERED);
 #else
   strmFile.Create_t(fnmGame);
 #endif
 
   // write game to stream
+#ifdef PLATFORM_3DS
+  CPrintF("SAM3DS SAVE_WINDOW initialized window=%d\n",(int)strmFile.WindowEnabled());
+#endif
   strmFile.WriteID_t("GAME");
   ga_sesSessionState.Write_t(&strmFile);
   strmFile.WriteID_t("GEND");   // game end
 #ifdef PLATFORM_3DS
+  CPrintF("SAM3DS SAVE_WINDOW serialization-complete bytes=%ld\n",(long)strmFile.GetStreamSize());
+  strmFile.FinishWindow_t();
+  CPrintF("SAM3DS SAVE_WINDOW window=%d writes=%u seeks=%u\n",(int)strmFile.WindowEnabled(),strmFile.WindowWrites(),strmFile.WindowSeeks());
   const u64 ullSave1 = osGetTime();
   const SLONG slSaveBytes = strmFile.GetStreamSize();
   strmFile.Close();
+  if (strmFile.HasSaveFailed())
+    ThrowF_t(TRANS("Could not commit save file %s"),(const char*)fnmGame);
   const u64 ullSave2 = osGetTime();
   CPrintF("SAM3DS B47 SAVE written bytes=%d build=%llums disk=%llums\n",
           (int)slSaveBytes,
@@ -1184,6 +1247,7 @@ void CNetworkLibrary::Save_t(const CTFileName &fnmGame) // throw char *
  *
  * remember to keep this routine up to date with CNetworkLibrary::StartPeerToPeer()
  */
+
 void CNetworkLibrary::Load_t(const CTFileName &fnmGame) // throw char *
 {
   // mute all sounds
@@ -1199,8 +1263,40 @@ void CNetworkLibrary::Load_t(const CTFileName &fnmGame) // throw char *
   ga_bLocalPause = FALSE;
 
   // open the file
+#ifdef PLATFORM_3DS
+  Sam3DSWindowedFileReader strmFile;
+  // Try the last complete generation if the current file is missing
+  // or its save envelope is incomplete. Full validation still happens
+  // below; this check only reads the first and last chunk IDs.
+  const auto openComplete=[&](const CTFileName &name) -> BOOL {
+    BOOL opened=FALSE;
+    try {
+      strmFile.Open_t(name);
+      opened=TRUE;
+      const SLONG len=strmFile.GetStreamSize();
+      if (len>=8 && strmFile.GetID_t()==CChunkID("GAME")) {
+        strmFile.SetPos_t(len-4);
+        if (strmFile.GetID_t()==CChunkID("GEND")) {
+          strmFile.SetPos_t(0);
+          return TRUE;
+        }
+      }
+    } catch (char *) {}
+    if (opened) strmFile.Close();
+    return FALSE;
+  };
+  if (!openComplete(fnmGame)) {
+    CTString backup=(const char*)fnmGame;
+    backup+=".bak";
+    if (!openComplete(CTFileName(backup)))
+      ThrowF_t(TRANS("Could not open a complete save or backup: %s"),(const char*)fnmGame);
+    CPrintF("SAM3DS SAVE loading previous generation of %s\n",(const char*)fnmGame);
+  }
+  strmFile.EnableWindow();
+#else
   CTFileStream strmFile;
   strmFile.Open_t(fnmGame);
+#endif
 
   // if starting in network
   if (_cmiComm.IsNetworkEnabled()) {
@@ -1650,6 +1746,27 @@ void CNetworkLibrary::ChangeLevel(
 // really do the level change
 void CNetworkLibrary::ChangeLevel_internal(void)
 {
+#ifdef PLATFORM_3DS
+  extern void Sam3DSWitnessLoadBegin(const char *, const char *);
+  extern void Sam3DSWitnessLoadEnd(const char *, BOOL);
+  // The transfer loads a world inside a simulation tick. Backend
+  // engine stamps naturally go quiet here; explicitly bracket it
+  // so normal streaming is not diagnosed as a frozen frame.
+  extern void Sam3DSTextureTransitionBegin(void);
+  extern void Sam3DSTextureTransitionEnd(void);
+  struct CWorldLinkTrace {
+    BOOL completed=FALSE;
+    BOOL recoveredPrevious=FALSE;
+    explicit CWorldLinkTrace(const char *target) {
+      Sam3DSTextureTransitionBegin();
+      Sam3DSWitnessLoadBegin("worldlink",target);
+    }
+    ~CWorldLinkTrace() {
+      Sam3DSWitnessLoadEnd("worldlink",completed&&!recoveredPrevious);
+      Sam3DSTextureTransitionEnd();
+    }
+  } trace((const char*)ga_fnmNextLevel);
+#endif
   CSetFPUPrecision FPUPrecision(FPT_24BIT);
 
   extern BOOL _bReinitEntitiesWhileCopying;
@@ -1725,6 +1842,9 @@ void CNetworkLibrary::ChangeLevel_internal(void)
       ga_World.FilterEntitiesBySpawnFlags(ga_sesSessionState.ses_ulSpawnFlags);
     // if failed
     } catch(char *strError) {
+#ifdef PLATFORM_3DS
+      trace.recoveredPrevious=TRUE;
+#endif
       // report error
       CPrintF(TRANSV("Cannot change level:\n%s"), strError);
       // try to
@@ -1820,6 +1940,9 @@ void CNetworkLibrary::ChangeLevel_internal(void)
   // start timer sync anew
   ga_ctTimersPending = 0;
   FinishCRCGather();
+#ifdef PLATFORM_3DS
+  trace.completed=TRUE;
+#endif
 }
 
 /* Start recording a demo. */

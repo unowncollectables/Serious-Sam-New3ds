@@ -991,7 +991,9 @@ BOOL CInput::ScanJoystick(INDEX iJoy, BOOL bPreScan)
       const SLONG slC = SDL_JoystickGetAxis(stick, iAxis+2);
       FLOAT fC = FLOAT(slC-cai.cai_slMin)/(cai.cai_slMax-cai.cai_slMin)*2.0f-1.0f;
       fC = Clamp( -fC*2.0f, -1.0f, 1.0f);   // same sign rule as axes 0,1 below
-      cai.cai_fReading = fC * (inp_fDeltaTime * 60.f);
+      // Translation consumes stick deflection as a velocity on each fixed
+      // gameplay tick. Do not scale remapped movement by the mouse/prescan interval.
+      cai.cai_fReading = fC;
       continue;
     }
 #endif
@@ -1017,6 +1019,17 @@ BOOL CInput::ScanJoystick(INDEX iJoy, BOOL bPreScan)
     if( iAxis==2 || iAxis==3) fAxisReading *= 2.0f;
 #endif
     // set current axis value
+#ifdef PLATFORM_3DS
+    // Native movement axes are normalized deflection, not a per-poll
+    // mouse delta. The simulation integrates their velocity on its
+    // own tick; applying the shared mouse interval here makes a held
+    // stick vary with render/timer scheduling and can hit the deadzone.
+    // Keep the existing time scaling for the stick look/turn axes.
+    if( iAxis<=1 ) {
+      cai.cai_fReading = fAxisReading;
+      continue;
+    }
+#endif
     cai.cai_fReading = fAxisReading * (inp_fDeltaTime * 60.f);
   }
 
