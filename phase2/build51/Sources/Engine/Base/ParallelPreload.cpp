@@ -50,6 +50,7 @@
 #include <Engine/Base/Serial.h>
 #include <Engine/Graphics/Texture.h>
 #include <Engine/Models/Model.h>
+#include <Engine/Network/LevelChange.h>
 #include <Engine/Templates/Stock_CTextureData.h>
 #include <Engine/Templates/Stock_CModelData.h>
 #include <Engine/Templates/DynamicArray.cpp>
@@ -1032,7 +1033,12 @@ BOOL Sam3DSParPreload_t(CDynamicArray<CTFileName> &afnm)
   // hardware, which puts the bracket at the 32 MB ceiling with
   // ~130 MB of grant still uncommitted behind it. The inputs are
   // logged so the gate log explains the bracket it ran with.
-  {
+  if (_lphCurrent == LCP_SIGNALLED) {
+    // During ChangeLevel_internal, the old world still occupies memory.
+    // A cache hit still needs a second full buffer in Stream.cpp, so give
+    // required texture allocations priority over speculative fills.
+    CPrintF("SAM3DS PARLOAD readahead=off reason=level-transition\n");
+  } else {
     extern SLONG Sam3DSHeapHighWater(void);
     struct mallinfo mi = mallinfo();
     const SLONG slGrant = 186646528;   // 178 MB APPMEMALLOC limit
