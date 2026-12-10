@@ -17,6 +17,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 //
 
 #include "Engine/StdH.h"
+#ifdef PLATFORM_3DS
+#include <algorithm>
+#endif
 
 #ifdef PLATFORM_3DS
 #include <3ds.h>   // SAM3DS B36 (patch 43): LightLock for the per-handle zip lock (I3) + svcGetSystemTick for the I1 counter split; Memory.cpp/Stream.cpp include it at the same place
@@ -264,6 +267,52 @@ struct Sam3DSZipGuard {
 };
 
 #ifdef PLATFORM_3DS
+// One mounted-archive load lane. An idle stream is distinct from
+// every active handle. Files are retained only during this scope
+// and only under the same lock used by open/close.
+static struct { const CTFileName *archive; FILE *file; } sam3ds_filePool[4];
+static unsigned sam3ds_filePoolDepth=0;
+void Sam3DSZipFilePoolBegin()
+{
+  Sam3DSZipGuard lock;
+  ++sam3ds_filePoolDepth;
+}
+void Sam3DSZipFilePoolEnd()
+{
+  Sam3DSZipGuard lock;
+  if (!sam3ds_filePoolDepth || --sam3ds_filePoolDepth) return;
+  for(auto &slot:sam3ds_filePool) {
+    if(slot.file) fclose(slot.file);
+    slot={};
+  }
+}
+static FILE *Sam3DSZipTakeFile(const CTFileName *archive)
+{
+  if(sam3ds_filePoolDepth && archive) {
+    for(auto &slot:sam3ds_filePool) if(slot.file && slot.archive==archive) {
+      FILE *p=slot.file;
+      slot={};
+      clearerr(p);
+      return p;
+    }
+  }
+  return fopen(*archive,"rb");
+}
+static void Sam3DSZipOfferFile(CZipHandle &zh)
+{
+  FILE *p=zh.zh_fFile;
+  const auto *archive=zh.zh_zeEntry.ze_pfnmArchive;
+  if(!sam3ds_filePoolDepth || !archive || !p || ferror(p)) return;
+  for(auto &slot:sam3ds_filePool) if(!slot.file) {
+    slot.archive=archive;
+    slot.file=p;
+    zh.zh_fFile=nullptr;
+    return;
+  }
+}
+#endif
+
+#ifdef PLATFORM_3DS
 /* SAM3DS B23 (patch 30): readahead cache for the parallel preload.
  *
  * Build 22's hardware numbers convicted the preload's cost shape:
@@ -319,6 +368,7 @@ static INDEX _ctRAFillDups = 0;
 static INDEX _ctRARefused = 0;
 static SLONG _slRAFillBytes = 0;
 static INDEX _ctRAHits = 0;
+static INDEX _ctRABorrows = 0;
 static INDEX _ctRAMisses = 0;
 static SLONG _slRAHitBytes = 0;
 static INDEX _ctRAPeakBuffers = 0;
@@ -406,25 +456,24 @@ void Sam3DSRAWindowBegin(INDEX ctMaxBuffers, SLONG slMaxBytes)
   _iRAGeneration++;
   _ctRAMaxBuffers = ctMaxBuffers;
   _slRAMaxBytes = slMaxBytes;
-  _ctRACurBuffers = 0;
-  _slRACurBytes = 0;
+  // Outstanding streams own references even across driver windows.
+  // Charge their still-live buffers against this window's memory cap.
   _ctRAFills = 0; _ctRAFillDups = 0; _ctRARefused = 0; _slRAFillBytes = 0;
-  _ctRAHits = 0; _ctRAMisses = 0; _slRAHitBytes = 0;
-  _ctRAPeakBuffers = 0; _slRAPeakBytes = 0;
+  _ctRAHits = 0; _ctRABorrows = 0; _ctRAMisses = 0; _slRAHitBytes = 0;
+  _ctRAPeakBuffers = _ctRACurBuffers; _slRAPeakBytes = _slRACurBytes;
   _bRAActive = TRUE;
 }
 
 void Sam3DSRAWindowEnd(void)
 {
   Sam3DSRAGuard g;
-  // the driver joins every reader before ending the window, so any
-  // slot still present is simply dropped here
-  for (INDEX i=0; i<SAM3DS_RA_MAXSLOTS; i++) {
-    if (_aRASlots[i].bUsed) {
-      Sam3DSRAFreeLocked(i);
-    }
-  }
   _bRAActive = FALSE;
+  for (INDEX i=0; i<SAM3DS_RA_MAXSLOTS; i++) {
+    Sam3DSRASlot &s=_aRASlots[i];
+    if (!s.bUsed) continue;
+    s.bDropped=TRUE;
+    if (!s.iRef) Sam3DSRAFreeLocked(i);
+  }
 }
 
 BOOL Sam3DSRAHandleCached(INDEX iHandle)
@@ -513,12 +562,47 @@ void Sam3DSRADrop(INDEX iToken)
   }
 }
 
+// A read-only file stream can hold the published allocation directly.
+// Token ownership is separate from the producer's drop token: this
+// reader takes one reference and gives it back on Close.
+UBYTE *Sam3DSRABorrow(INDEX iHandle, SLONG bytes, INDEX &token)
+{
+  token=-1;
+  if (!_bRAActive || bytes<=0) return NULL;
+  Sam3DSRAGuard g;
+  if (!_bRAActive) return NULL;
+  char strA[256],strE[256];
+  Sam3DSRAKeyOf(iHandle,strA,strE);
+  const INDEX iSlot=Sam3DSRAFindLocked(strA,strE);
+  if (iSlot<0) return NULL;
+  Sam3DSRASlot &s=_aRASlots[iSlot];
+  if (s.slLen!=bytes || s.pubData==NULL) return NULL;
+  ++s.iRef;
+  ++_ctRAHits;
+  ++_ctRABorrows;
+  _slRAHitBytes+=bytes;
+  token=(s.iGeneration<<8)|iSlot;
+  return s.pubData;
+}
+
+void Sam3DSRARelease(INDEX token)
+{
+  if (token<0) return;
+  Sam3DSRAGuard g;
+  const INDEX iSlot=token&0xFF;
+  const INDEX gen=token>>8;
+  if (iSlot>=SAM3DS_RA_MAXSLOTS) return;
+  Sam3DSRASlot &s=_aRASlots[iSlot];
+  if (!s.bUsed || s.iGeneration!=gen || s.iRef<=0) return;
+  if (--s.iRef==0 && s.bDropped) Sam3DSRAFreeLocked(iSlot);
+}
+
 void Sam3DSRAPrintStats(void)
 {
-  CPrintF("SAM3DS B23 PARLOAD readahead fills=%d fillbytes=%d dups=%d refused=%d hits=%d hitbytes=%d misses=%d peakbuffers=%d peakbytes=%d\n",
+  CPrintF("SAM3DS B23 PARLOAD readahead fills=%d fillbytes=%d dups=%d refused=%d hits=%d hitbytes=%d misses=%d peakbuffers=%d peakbytes=%d borrow=%d\n",
           (int)_ctRAFills, (int)_slRAFillBytes, (int)_ctRAFillDups,
           (int)_ctRARefused, (int)_ctRAHits, (int)_slRAHitBytes,
-          (int)_ctRAMisses, (int)_ctRAPeakBuffers, (int)_slRAPeakBytes);
+          (int)_ctRAMisses, (int)_ctRAPeakBuffers, (int)_slRAPeakBytes, (int)_ctRABorrows);
 }
 
 // serve a read from a published buffer; FALSE = miss (stock path)
@@ -836,6 +920,30 @@ int qsort_ArchiveCTFileName_reverse(const void *elem1, const void *elem2 )
     return -stricmp(fnm1, fnm2);
   }
 }
+#ifdef PLATFORM_3DS
+// The original archive array is kept in mount/override order. Build
+// a small sorted index beside it, and break equal-name ties by that
+// original order so case variants, patches and mods resolve exactly
+// as in the original linear scan.
+static INDEX *azNameOrder=nullptr;
+static INDEX azIndexedCount=0;
+static void BuildZipNameOrder()
+{
+  const INDEX count=_azeFiles.Count();
+  if (count<=0 || count>65536) return;
+  INDEX *keys=(INDEX*)malloc((size_t)count*sizeof(*keys));
+  if (!keys) return;
+  for(INDEX i=0;i<count;++i) keys[i]=i;
+  std::sort(keys,keys+count,[](INDEX a,INDEX b) {
+    const int rel=stricmp(_azeFiles[a].ze_fnm,_azeFiles[b].ze_fnm);
+    return rel!=0 ? rel<0 : a<b;
+  });
+  azNameOrder=keys;
+  azIndexedCount=count;
+  CPrintF("SAM3DS ZIPINDEX entries=%d bytes=%u\n",(int)count,
+          (unsigned)(count*sizeof(*keys)));
+}
+#endif
 // read directories of all currently added archives, in reverse alphabetical order
 void UNZIPReadDirectoriesReverse_t(void)
 {
@@ -845,6 +953,12 @@ void UNZIPReadDirectoriesReverse_t(void)
     return;
   }
 
+#ifdef PLATFORM_3DS
+  // The directories are initialized before workers may open streams.
+  free(azNameOrder);
+  azNameOrder=nullptr;
+  azIndexedCount=0;
+#endif
   // sort the archive filenames reversely
   qsort(&_afnmArchives[0], _afnmArchives.Count(), sizeof(CTFileName), 
     qsort_ArchiveCTFileName_reverse);
@@ -864,6 +978,9 @@ void UNZIPReadDirectoriesReverse_t(void)
     }
   }
 
+#ifdef PLATFORM_3DS
+  BuildZipNameOrder();
+#endif
   // if there were errors
   if (strAllErrors!="") {
     // report them
@@ -871,17 +988,12 @@ void UNZIPReadDirectoriesReverse_t(void)
   }
 }
 
+INDEX UNZIPGetFileIndex(const CTFileName &fnm);
+
 // check if a zip file entry exists
 BOOL UNZIPFileExists(const CTFileName &fnm)
 {
-  // for each file
-  for(INDEX iFile=0; iFile<_azeFiles.Count(); iFile++) {
-    // if it is that one
-    if (_azeFiles[iFile].ze_fnm == fnm) {
-      return TRUE;
-    }
-  }
-  return FALSE;
+  return UNZIPGetFileIndex(fnm)>=0;
 }
 
 // enumeration for all files in all zips
@@ -902,6 +1014,14 @@ BOOL UNZIPIsFileAtIndexMod(INDEX i)
 // get index of a file (-1 for no file)
 INDEX UNZIPGetFileIndex(const CTFileName &fnm)
 {
+#ifdef PLATFORM_3DS
+  if (azNameOrder && azIndexedCount==_azeFiles.Count()) {
+    auto *const end=azNameOrder+azIndexedCount;
+    auto *const it=std::lower_bound(azNameOrder,end,fnm,
+      [](INDEX idx,const CTFileName &want) { return stricmp(_azeFiles[idx].ze_fnm,want)<0; });
+    return it!=end && _azeFiles[*it].ze_fnm==fnm ? *it : -1;
+  }
+#endif
   // for each file
   for(INDEX iFile=0; iFile<_azeFiles.Count(); iFile++) {
     // if it is that one
@@ -941,16 +1061,8 @@ void UNZIPGetFileInfo(INDEX iHandle, CTFileName &fnmZip,
 // open a zip file entry for reading
 INDEX UNZIPOpen_t(const CTFileName &fnm)
 {
-  CZipEntry *pze = NULL;
-  // for each file
-  for(INDEX iFile=0; iFile<_azeFiles.Count(); iFile++) {
-    // if it is that one
-    if (_azeFiles[iFile].ze_fnm == fnm) {
-      // stop searching
-      pze = &_azeFiles[iFile];
-      break;
-    }
-  }
+  const INDEX zipIndex=UNZIPGetFileIndex(fnm);
+  CZipEntry *pze=zipIndex>=0 ? &_azeFiles[zipIndex] : NULL;
 
   // if not found
   if (pze==NULL) {
@@ -986,7 +1098,11 @@ INDEX UNZIPOpen_t(const CTFileName &fnm)
   zh.zh_zeEntry = *pze;
 
   // open zip archive for reading
-  zh.zh_fFile = fopen(*pze->ze_pfnmArchive, "rb");
+#ifdef PLATFORM_3DS
+  zh.zh_fFile=Sam3DSZipTakeFile(pze->ze_pfnmArchive);
+#else
+  zh.zh_fFile=fopen(*pze->ze_pfnmArchive,"rb");
+#endif
   // if failed to open it
   if (zh.zh_fFile==NULL) {
     // clear the handle
@@ -1203,8 +1319,46 @@ static int Sam3DSZipInflateTimed( z_stream *pzs, int iFlush, CZipHandle &zh )
 void Sam3DSPrintInflateSplit( const char *strTag ) { (void)strTag; }
 #endif
 
-// read a block from zip file
+#ifdef PLATFORM_3DS
+BOOL Sam3DSZipIsStored(INDEX handle)
+{
+  return handle>=0 && handle<_azhHandles.Count()
+    && _azhHandles[handle].zh_bOpen && _azhHandles[handle].zh_zeEntry.ze_bStored;
+}
+
+void Sam3DSZipReadStoredExact_t(INDEX handle, UBYTE *dst, SLONG at, SLONG count)
+{
+  if (!Sam3DSZipIsStored(handle)) {
+    ThrowF_t(TRANS("Invalid stored archive entry"));
+  }
+  CZipHandle &zh=_azhHandles[handle];
+  const auto &entry=zh.zh_zeEntry;
+  const long long pos=(long long)entry.ze_slDataOffset+at;
+  if (at<0 || count<0 || at>entry.ze_slUncompressedSize
+      || count>entry.ze_slUncompressedSize-at || pos<0
+      || pos+count>0x7fffffffLL) {
+    ThrowF_t(TRANS("Invalid stored archive offset"));
+  }
+  // A CTFileStream has exclusive use of its handle and stdio cursor.
+  if (ftell(zh.zh_fFile)!=(long)pos && fseek(zh.zh_fFile,(long)pos,SEEK_SET)!=0) {
+    ThrowF_t(TRANS("Cannot seek in stored archive entry"));
+  }
+  const SLONG read=Sam3DSZipFreadTimed(dst,count,zh.zh_fFile);
+  if (read!=count) {
+    ThrowF_t(TRANS("Cannot read full stored archive entry"));
+  }
+  Sam3DSIONoteRead(read);
+}
+#endif
+
+// Read a block from ZIP; the checked variant serves evictable
+// archive pages and must not publish a partial read as usable data.
+#ifdef PLATFORM_3DS
+template<bool checked>
+static void Sam3DSUnzipReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
+#else
 void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
+#endif
 {
   // check handle number
   if(iHandle<0 || iHandle>=_azhHandles.Count()) {
@@ -1219,6 +1373,15 @@ void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
     return;
   }
 
+#ifdef PLATFORM_3DS
+  if constexpr (checked) {
+    const SLONG size=zh.zh_zeEntry.ze_slUncompressedSize;
+    if (zh.zh_zeEntry.ze_bStored || !pub || slStart<0 || slLen<0
+        || slStart>size || slLen>size-slStart)
+      ThrowF_t(TRANS("Invalid compressed archive window request"));
+    if (!slLen) return;
+  }
+#endif
   // if behind the end of file
   if (slStart>=zh.zh_zeEntry.ze_slUncompressedSize) {
     // do nothing
@@ -1257,11 +1420,25 @@ void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
   // if behind the current pointer
   if (slStart<zh.zh_zstream.total_out) {
     // reset the zlib stream to beginning
+#ifdef PLATFORM_3DS
+    const int resetResult=inflateReset(&zh.zh_zstream);
+    if constexpr (checked) {
+      if (resetResult!=Z_OK) zh.ThrowZLIBError_t(resetResult,TRANS("Cannot reset compressed archive window"));
+    }
+#else
     inflateReset(&zh.zh_zstream);
+#endif
     zh.zh_zstream.avail_in = 0;
     zh.zh_zstream.next_in = NULL;
     // seek to start of zip entry data inside archive
-    fseek(zh.zh_fFile, zh.zh_zeEntry.ze_slDataOffset, SEEK_SET);
+    const int seekResult=fseek(zh.zh_fFile, zh.zh_zeEntry.ze_slDataOffset, SEEK_SET);
+#ifdef PLATFORM_3DS
+    if constexpr (checked) {
+      if (seekResult!=0) ThrowF_t(TRANS("Cannot seek in compressed archive entry"));
+    }
+#else
+    (void)seekResult;
+#endif
   }
 
   // while ahead of the current pointer
@@ -1270,13 +1447,20 @@ void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
     while(zh.zh_zstream.avail_in==0) {
       // read more to it
 #ifdef PLATFORM_3DS
+      if constexpr (checked) {
+        if (zh.zh_zstream.total_in >= (unsigned long)zh.zh_zeEntry.ze_slCompressedSize)
+          break; // Allow zlib to drain buffered output without new input.
+      }
       SLONG slRead = Sam3DSZipFreadTimed( zh.zh_pubBufIn, Sam3DSRefillLen(zh), zh.zh_fFile);
 #else
       SLONG slRead = fread(zh.zh_pubBufIn, 1, BUF_SIZE, zh.zh_fFile);
 #endif
       Sam3DSIONoteRead(slRead);  // SAM3DS B21 telemetry (Memory.cpp)
       if (slRead<=0) {
-        return; // !!!!
+#ifdef PLATFORM_3DS
+        if constexpr (checked) ThrowF_t(TRANS("Short read in compressed archive entry"));
+#endif
+        return;
       }
       // tell zlib that there is more to read
       zh.zh_zstream.next_in = zh.zh_pubBufIn;
@@ -1303,6 +1487,13 @@ void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
 #else
     int ierr = inflate(&zh.zh_zstream, Z_NO_FLUSH);
 #endif
+#ifdef PLATFORM_3DS
+    if constexpr (checked) {
+      if ((ierr==Z_STREAM_END && slStart>zh.zh_zstream.total_out)
+          || (zh.zh_zstream.total_in==ulInBefore && zh.zh_zstream.total_out==ulOutBefore))
+        ThrowF_t(TRANS("Compressed archive seek ended before requested position"));
+    }
+#endif
     if (ierr!=Z_OK && ierr!=Z_STREAM_END) {
       zh.ThrowZLIBError_t(ierr, TRANS("Error seeking in zip"));
     }
@@ -1311,6 +1502,9 @@ void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
   // if not streaming continuously
   if (slStart!=zh.zh_zstream.total_out) {
     // this should not happen
+#ifdef PLATFORM_3DS
+    if constexpr (checked) ThrowF_t(TRANS("Compressed archive seek produced the wrong position"));
+#endif
     ASSERT(FALSE);
     // read empty
     memset(pub, 0, slLen);
@@ -1327,13 +1521,20 @@ void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
     while(zh.zh_zstream.avail_in==0) {
       // read more to it
 #ifdef PLATFORM_3DS
+      if constexpr (checked) {
+        if (zh.zh_zstream.total_in >= (unsigned long)zh.zh_zeEntry.ze_slCompressedSize)
+          break; // Allow zlib to drain buffered output without new input.
+      }
       SLONG slRead = Sam3DSZipFreadTimed( zh.zh_pubBufIn, Sam3DSRefillLen(zh), zh.zh_fFile);
 #else
       SLONG slRead = fread(zh.zh_pubBufIn, 1, BUF_SIZE, zh.zh_fFile);
 #endif
       Sam3DSIONoteRead(slRead);  // SAM3DS B21 telemetry (Memory.cpp)
       if (slRead<=0) {
-        return; // !!!!
+#ifdef PLATFORM_3DS
+        if constexpr (checked) ThrowF_t(TRANS("Short read in compressed archive entry"));
+#endif
+        return;
       }
       // tell zlib that there is more to read
       zh.zh_zstream.next_in = zh.zh_pubBufIn;
@@ -1355,11 +1556,33 @@ void UNZIPReadBlock_t(INDEX iHandle, UBYTE *pub, SLONG slStart, SLONG slLen)
 #else
     int ierr = inflate(&zh.zh_zstream, Z_NO_FLUSH);
 #endif
+#ifdef PLATFORM_3DS
+    if constexpr (checked) {
+      if (zh.zh_zstream.avail_out>0 &&
+          (ierr==Z_STREAM_END ||
+           (zh.zh_zstream.total_in==ulInBefore && zh.zh_zstream.total_out==ulOutBefore))) {
+        ThrowF_t(TRANS("Compressed archive window could not fill the requested block"));
+      }
+    }
+#endif
     if (ierr!=Z_OK && ierr!=Z_STREAM_END) {
       zh.ThrowZLIBError_t(ierr, TRANS("Error reading from zip"));
     }
   }
 }
+
+#ifdef PLATFORM_3DS
+void UNZIPReadBlock_t(INDEX handle,UBYTE *dst,SLONG at,SLONG count)
+{
+  Sam3DSUnzipReadBlock_t<false>(handle,dst,at,count);
+}
+void Sam3DSZipReadDeflateExact_t(INDEX handle,UBYTE *dst,SLONG at,SLONG count)
+{
+  if (handle<0 || handle>=_azhHandles.Count() || !_azhHandles[handle].zh_bOpen)
+    ThrowF_t(TRANS("Invalid compressed archive handle"));
+  Sam3DSUnzipReadBlock_t<true>(handle,dst,at,count);
+}
+#endif
 
 // close a zip file entry
 void UNZIPClose(INDEX iHandle)
@@ -1379,5 +1602,8 @@ void UNZIPClose(INDEX iHandle)
     return;
   }
   // clear it
+#ifdef PLATFORM_3DS
+  Sam3DSZipOfferFile(zh);
+#endif
   zh.Clear();
 }

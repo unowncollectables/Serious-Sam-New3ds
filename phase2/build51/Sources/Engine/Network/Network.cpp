@@ -15,6 +15,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #include <Engine/StdH.h>
 
+#ifdef PLATFORM_3DS
+#include <Engine/Base/ReadWindow_CTR.h>
+#endif
+
 #include <Engine/Build.h>
 #include <Engine/Base/Console.h>
 #include <Engine/Base/CRCTable.h>
@@ -1156,7 +1160,7 @@ void CNetworkLibrary::Save_t(const CTFileName &fnmGame) // throw char *
   {
   CTFileStream strmFile;
 #if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)
-  // write saves entirely in memory, then flush them to FS, because I/O is slow
+  // Buffer saves, using bounded stdio on 3DS rather than a whole-save heap block.
   strmFile.Create_t(fnmGame, CTStream::CreateMode::CM_BINARY_BUFFERED);
 #else
   strmFile.Create_t(fnmGame);
@@ -1170,6 +1174,8 @@ void CNetworkLibrary::Save_t(const CTFileName &fnmGame) // throw char *
   const u64 ullSave1 = osGetTime();
   const SLONG slSaveBytes = strmFile.GetStreamSize();
   strmFile.Close();
+  if (strmFile.HasSaveFailed())
+    ThrowF_t(TRANS("Could not commit save file %s"),(const char*)fnmGame);
   const u64 ullSave2 = osGetTime();
   CPrintF("SAM3DS B47 SAVE written bytes=%d build=%llums disk=%llums\n",
           (int)slSaveBytes,
@@ -1184,6 +1190,7 @@ void CNetworkLibrary::Save_t(const CTFileName &fnmGame) // throw char *
  *
  * remember to keep this routine up to date with CNetworkLibrary::StartPeerToPeer()
  */
+
 void CNetworkLibrary::Load_t(const CTFileName &fnmGame) // throw char *
 {
   // mute all sounds
@@ -1199,8 +1206,40 @@ void CNetworkLibrary::Load_t(const CTFileName &fnmGame) // throw char *
   ga_bLocalPause = FALSE;
 
   // open the file
+#ifdef PLATFORM_3DS
+  Sam3DSWindowedFileReader strmFile;
+  // Try the last complete generation if the current file is missing
+  // or its save envelope is incomplete. Full validation still happens
+  // below; this check only reads the first and last chunk IDs.
+  const auto openComplete=[&](const CTFileName &name) -> BOOL {
+    BOOL opened=FALSE;
+    try {
+      strmFile.Open_t(name);
+      opened=TRUE;
+      const SLONG len=strmFile.GetStreamSize();
+      if (len>=8 && strmFile.GetID_t()==CChunkID("GAME")) {
+        strmFile.SetPos_t(len-4);
+        if (strmFile.GetID_t()==CChunkID("GEND")) {
+          strmFile.SetPos_t(0);
+          return TRUE;
+        }
+      }
+    } catch (char *) {}
+    if (opened) strmFile.Close();
+    return FALSE;
+  };
+  if (!openComplete(fnmGame)) {
+    CTString backup=(const char*)fnmGame;
+    backup+=".bak";
+    if (!openComplete(CTFileName(backup)))
+      ThrowF_t(TRANS("Could not open a complete save or backup: %s"),(const char*)fnmGame);
+    CPrintF("SAM3DS SAVE loading previous generation of %s\n",(const char*)fnmGame);
+  }
+  strmFile.EnableWindow();
+#else
   CTFileStream strmFile;
   strmFile.Open_t(fnmGame);
+#endif
 
   // if starting in network
   if (_cmiComm.IsNetworkEnabled()) {
@@ -1650,6 +1689,27 @@ void CNetworkLibrary::ChangeLevel(
 // really do the level change
 void CNetworkLibrary::ChangeLevel_internal(void)
 {
+#ifdef PLATFORM_3DS
+  extern void Sam3DSWitnessLoadBegin(const char *, const char *);
+  extern void Sam3DSWitnessLoadEnd(const char *, BOOL);
+  // The transfer loads a world inside a simulation tick. Backend
+  // engine stamps naturally go quiet here; explicitly bracket it
+  // so normal streaming is not diagnosed as a frozen frame.
+  extern void Sam3DSTextureTransitionBegin(void);
+  extern void Sam3DSTextureTransitionEnd(void);
+  struct CWorldLinkTrace {
+    BOOL completed=FALSE;
+    BOOL recoveredPrevious=FALSE;
+    explicit CWorldLinkTrace(const char *target) {
+      Sam3DSTextureTransitionBegin();
+      Sam3DSWitnessLoadBegin("worldlink",target);
+    }
+    ~CWorldLinkTrace() {
+      Sam3DSWitnessLoadEnd("worldlink",completed&&!recoveredPrevious);
+      Sam3DSTextureTransitionEnd();
+    }
+  } trace((const char*)ga_fnmNextLevel);
+#endif
   CSetFPUPrecision FPUPrecision(FPT_24BIT);
 
   extern BOOL _bReinitEntitiesWhileCopying;
@@ -1725,6 +1785,9 @@ void CNetworkLibrary::ChangeLevel_internal(void)
       ga_World.FilterEntitiesBySpawnFlags(ga_sesSessionState.ses_ulSpawnFlags);
     // if failed
     } catch(char *strError) {
+#ifdef PLATFORM_3DS
+      trace.recoveredPrevious=TRUE;
+#endif
       // report error
       CPrintF(TRANSV("Cannot change level:\n%s"), strError);
       // try to
@@ -1820,6 +1883,9 @@ void CNetworkLibrary::ChangeLevel_internal(void)
   // start timer sync anew
   ga_ctTimersPending = 0;
   FinishCRCGather();
+#ifdef PLATFORM_3DS
+  trace.completed=TRUE;
+#endif
 }
 
 /* Start recording a demo. */

@@ -17,6 +17,7 @@ VERSION="1.$BUILD.$REV"
 STAMPS=$(strings "$ELF")
 [[ $STAMPS == *"Serious Sam 3DS Build $BUILD Dot QA$REV"* ]]
 [[ $STAMPS != *"DOT_QA requesting"* && $STAMPS != *"reason=qa-all-loads"* ]]
+[[ $STAMPS != *"FRAME-LAB"* && $STAMPS != *"dot_qa_"* ]]
 mkdir -p "$OUT"
 RSF=$(mktemp)
 trap 'rm -f "$RSF"' EXIT

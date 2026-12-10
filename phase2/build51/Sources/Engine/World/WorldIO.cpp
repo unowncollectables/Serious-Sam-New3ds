@@ -19,6 +19,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <Engine/Graphics/TexPrep_CTR.h>  // SAM3DS B29 (patch 36): prep worker spawn
 #include <Engine/Base/Memory.h>    // SAM3DS patch 20: Sam3DSRegWindow / Sam3DSFreeGuardSkipped
 #include <Engine/Base/Stream.h>
+#ifdef PLATFORM_3DS
+#include <Engine/Base/ReadWindow_CTR.h>
+#endif
 #include <Engine/Math/Float.h>
 #include <Engine/World/World.h>
 #include <Engine/World/WorldEditingProfile.h>
@@ -137,8 +140,19 @@ void CWorld::Load_t(const CTFileName &fnmWorld) // throw char *
   // remember the file
   wo_fnmFileName = fnmWorld;
   // open the file
+#ifdef PLATFORM_3DS
+  Sam3DSWindowedFileReader strmFile;
+#else
   CTFileStream strmFile;
+#endif
   strmFile.Open_t(fnmWorld);
+#ifdef PLATFORM_3DS
+  // ZIP streams have a complete in-memory entry already: leave
+  // that path on the existing direct-copy implementation.
+  CTFileName physical;
+  if (ExpandFilePath(EFP_READ,fnmWorld,physical)==EFP_FILE)
+    strmFile.EnableWindow();
+#endif
 
   // check engine build allowing reinit
   BOOL bNeedsReinit;
@@ -147,6 +161,11 @@ void CWorld::Load_t(const CTFileName &fnmWorld) // throw char *
   // read the world from the file
   Read_t(&strmFile);
 
+#ifdef PLATFORM_3DS
+  if (strmFile.IsWindowed())
+    CPrintF("SAM3DS WORLDWINDOW pages=%u logicalbytes=%llu world=%s\n",
+        strmFile.FillCount(),strmFile.CopiedBytes(),(const char*)fnmWorld);
+#endif
   // close the file
   strmFile.Close();
 
@@ -276,6 +295,68 @@ void CWorld::LoadBrushes_t(const CTFileName &fnmWorld) // throw char *
   ReadBrushes_t(&strmFile);
 }
 
+#ifdef PLATFORM_3DS
+// File layout: the brush dictionary's DEND is followed by the state
+// section's DPOS. Inspect only bounded plain dictionaries; old worlds
+// and imported state dictionaries keep the existing brush-only policy.
+// This pass reads names only, never obtains or creates an asset.
+static INDEX Sam3DSPinNextStateTextures(CTStream &stream,
+                                        CTextureData **pins, INDEX &ctKept)
+{
+  const SLONG saved=stream.GetPos_t();
+  const SLONG end=stream.GetStreamSize();
+  const SLONG next=stream.strm_slDictionaryPos;
+  const INDEX first=ctKept;
+  BOOL complete=FALSE;
+  if (next<=saved || next>end-8) return 0;
+  try {
+    stream.SetPos_t(next);
+    if (stream.GetID_t()==CChunkID("DPOS")) {
+      SLONG off=0;
+      stream>>off;
+      if (off>next && off<=end-12) {
+        stream.SetPos_t(off);
+        if (stream.GetID_t()==CChunkID("DICT")) {
+          INDEX names=0;
+          stream>>names;
+          if (names>=0 && names<=1024) {
+            BOOL valid=TRUE;
+            for (INDEX i=0; i<names; ++i) {
+              if (stream.GetPos_t()>end-8 || stream.GetID_t()!=CChunkID("DFNM")) {
+                valid=FALSE; break;
+              }
+              SLONG len=0;
+              stream>>len;
+              char name[512];
+              if (len<0 || len>=(SLONG)sizeof(name) || len>end-stream.GetPos_t()) {
+                valid=FALSE; break;
+              }
+              if (len) stream.Read_t(name,len);
+              name[len]=0;
+              if (len<4 || strcasecmp(name+len-4,".tex")!=0) continue;
+              CTString originalName(name);
+              CTFileName fnm(originalName);
+              CTextureData *tex=_pTextureStock->st_ntObjects.Find(fnm);
+              if (tex!=NULL && !tex->IsUsed()) {
+                tex->MarkUsed();
+                pins[ctKept++]=tex;
+              }
+            }
+            complete=valid && stream.GetPos_t()<=end-4
+                           && stream.GetID_t()==CChunkID("DEND");
+          }
+        }
+      }
+    }
+  } catch (char *) {
+    // The normal reader remains responsible for detecting bad files.
+  }
+  stream.SetPos_t(saved);
+  if (!complete) while(ctKept>first) pins[--ctKept]->MarkUnused();
+  return ctKept-first;
+}
+#endif
+
 /*
  * Read world brushes from stream.
  */
@@ -312,7 +393,7 @@ void CWorld::ReadBrushes_t( CTStream *istrm)// throw char *
       && ctIncoming>0 && ctIncoming<=1024) {
     Sam3DSTexPrepStop();
     if (Sam3DSCanTrimLevelTextures()) {
-      CTextureData *aptdPins[1024];
+      CTextureData *aptdPins[2048];
       INDEX ctKept=0;
       Sam3DSStockLock();
       for( INDEX i=0; i<ctIncoming; ++i) {
@@ -323,11 +404,12 @@ void CWorld::ReadBrushes_t( CTStream *istrm)// throw char *
         }
       }
       const INDEX ctPinned = ctKept;
+      const INDEX ctStatePinned = Sam3DSPinNextStateTextures(*istrm,aptdPins,ctKept);
       _pTextureStock->FreeUnused();
       while (ctKept>0) aptdPins[--ctKept]->MarkUnused();
       Sam3DSStockUnlock();
-      CPrintF("SAM3DS LEVELTEX brush trim linearkb=%u->%u pins=%d\n",
-              (unsigned)ulBefore, (unsigned)Sam3DSLevelTextureFreeKB(), (int)ctPinned);
+      CPrintF("SAM3DS LEVELTEX brush trim linearkb=%u->%u pins=%d statepins=%d\n",
+              (unsigned)ulBefore, (unsigned)Sam3DSLevelTextureFreeKB(), (int)ctPinned, (int)ctStatePinned);
     }
   }
 #endif
@@ -810,6 +892,22 @@ void CWorld::ReadState_new_t( CTStream *istr) // throw char *
   CallProgressHook_t(1.0f);
 #ifdef PLATFORM_3DS
   CTR_gLoadCounts.bCountsValid = FALSE;   // no stale counts under the next stage's label
+#endif
+#ifdef PLATFORM_3DS
+  // All entities exist now and no IDs change in this read pass.
+  // Build the auxiliary index only for the lifetime of this decode.
+  extern BOOL Sam3DSBuildWorldIdIndex(CWorld *);
+  extern void Sam3DSEndWorldIdIndex(void);
+  struct WorldIdScope {
+    BOOL active;
+    ~WorldIdScope() { if(active) Sam3DSEndWorldIdIndex(); }
+  } worldIds{_bReadEntitiesByID && Sam3DSBuildWorldIdIndex(this)};
+  extern BOOL Sam3DSBeginFileExistsMemo(void);
+  extern void Sam3DSEndFileExistsMemo(void);
+  struct FileMemoScope {
+    BOOL active;
+    ~FileMemoScope() { if (active) Sam3DSEndFileExistsMemo(); }
+  } fileMemo{Sam3DSBeginFileExistsMemo()};
 #endif
   // SAM3DS B19 LOADTIMER: pass 1 complete -- all entities created.
   Sam3DSLoadMark("entities-created");

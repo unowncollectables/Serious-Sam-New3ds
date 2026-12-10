@@ -271,6 +271,9 @@ void CTR_GxBookDraw(void)
 // queue has been waited on and cleared by C3D_FrameBegin, and our
 // submission counter restarts. bClear=FALSE skips the repaint clear
 // (budget force-cycles must not erase the frame in progress).
+// The engine draw-state cache must not survive a direct effect/TEV0 write.
+extern void CTR_InvalidateDrawState(void);
+
 static BOOL CTR_OpenFrameFlags( BOOL bClear, u8 uFlags, INDEX iF4Path)
 {
   // SAM3DS B41 (patch 48): entry stamp -- BEGINFRAME (6) stamps
@@ -951,6 +954,8 @@ static u64   Sam3DS_dRdBytes = 0;
 static u64   Sam3DS_dRdMs = 0;
 static u64   Sam3DS_dRdMaxMs = 0;
 static u64   Sam3DS_dRdMaxBytes = 0;
+static unsigned Sam3DS_dTinyResidentReads = 0;
+static void *volatile Sam3DS_pTkOwner = nullptr;
 static INDEX Sam3DS_dEntThink = 0;
 static INDEX Sam3DS_dPaa = 0;
 static BOOL  Sam3DS_bTkSndDone = FALSE;
@@ -1291,6 +1296,8 @@ void Sam3DSWitnessTickBegin( INDEX iChainAtEnt)
   Sam3DS_dRdMs = 0;
   Sam3DS_dRdMaxMs = 0;
   Sam3DS_dRdMaxBytes = 0;
+  Sam3DS_dTinyResidentReads = 0;
+  Sam3DS_pTkOwner = getThreadLocalStorage();
   Sam3DS_dEntThink = 0;
   Sam3DS_dPaa = 0;
   Sam3DS_tkTmNet = 0;
@@ -1348,7 +1355,7 @@ void Sam3DSWitnessTickEnd( INDEX iChainAtExit)
       "W31TK dur=%llu last=%d chain=%d->%d paa=%d upb=%d "
       "upby=%llu upm=%llu rdb=%llu rdm=%llu rdmax=%llu/%llu "
       "ent=%d tkms=%llu iter=%d thk=%d evn=%d sstr=%llu "
-      "sthk=%llu sprd=%llu wspan=%llu sdelt=%lld",
+      "sthk=%llu sprd=%llu wspan=%llu sdelt=%lld rmem=%u",
       (unsigned long long)ulDurMs, (int)Sam3DS_tkLastWp,
       (int)Sam3DS_tkChainAtEnt, (int)iChainAtExit,
       (int)Sam3DS_dPaa, (int)Sam3DS_dUpBinds,
@@ -1365,7 +1372,7 @@ void Sam3DSWitnessTickEnd( INDEX iChainAtExit)
       (unsigned long long)Sam3DS_dThinkMs,
       (unsigned long long)Sam3DS_dPredMs,
       (unsigned long long)ulWorldSpanMs,
-      (long long)llStreamDeltaMs);
+      (long long)llStreamDeltaMs, Sam3DS_dTinyResidentReads);
   }
 }
 
@@ -1390,6 +1397,21 @@ void Sam3DSWitnessTickNoteRead( INDEX ctBytes, INDEX iMs)
     }
   }
   if( iMs>0) Sam3DS_dRdMs += (u64)iMs;
+}
+
+/* Tiny copies inside a fully resident zip entry cannot block on
+ * SD or inflate. Keep exact byte totals and occasional waypoints
+ * without calling the clock three times per scalar field. Timed
+ * read durations/maxima below still describe the full probe path;
+ * rmem= explicitly counts the resident copies not timed in W31TK.
+ * Only the tick owner may write the new working counter. */
+void Sam3DSWitnessTickNoteTinyResidentRead( INDEX ctBytes)
+{
+  if (!Sam3DS_gTkInTick || Sam3DS_pTkOwner!=getThreadLocalStorage()) return;
+  Sam3DS_dRdBytes += (u64)ctBytes;
+  if ((Sam3DS_dTinyResidentReads++ & 255u)==0) {
+    Sam3DSWitnessStamp(SAM3DS_WP_TK_READ);
+  }
 }
 
 void Sam3DSWitnessTickNoteThink(void)
@@ -3138,6 +3160,11 @@ static void Sam3DSWitnessParkProbe( u64 tmNowMs)
 
 static void Sam3DSWitnessSamplerProc( void *pvArg)
 {
+#if SAM3DS_WITNESS_NET && SAM3DS_WITNESS_SHOT
+  FILE *probe=fopen("sdmc:/sam3ds/vischk.txt","rb");
+  const BOOL bVisualDiagnostics=probe!=NULL;
+  if (probe) fclose(probe);
+#endif
   (void)pvArg;
   // private file, beside the engine log, in the chosen game's root
   // (the BootMark3DS path pattern: flavour follows the selector).
@@ -3202,6 +3229,7 @@ static void Sam3DSWitnessSamplerProc( void *pvArg)
   BOOL  bPrevLdValid = FALSE, bPrevBracket = FALSE;
   char  strPrevLdDesc[64] = "";
   INDEX ctSamples = 0;
+  u64 tmLastLoadMovement = 0;
   while( !Sam3DS_bWitnessStop) {
     svcSleepThread( 250000000LL);   // 250 ms
     if( Sam3DS_bWitnessStop) break;
@@ -3344,8 +3372,22 @@ static void Sam3DSWitnessSamplerProc( void *pvArg)
       bEngWasLive = FALSE;
     }
     ctSamples++;
-    const BOOL bParked = (iEngDwellMs>=1000);
-    if( !bParked && (ctSamples % 20)!=0) continue;   // 5 s heartbeat
+    const BOOL bLoading = bBracket || bLdValid;
+    if (bLoading && (bLoadMoved || bRawMoved || tmLastLoadMovement==0
+                     || tmNowMs<tmLastLoadMovement)) {
+      tmLastLoadMovement=tmNowMs;
+    } else if (!bLoading) {
+      tmLastLoadMovement=0;
+    }
+    // During a load the ordinary scene's stamps naturally go dark. Do
+    // not treat observed warm-up/display progress as a GPU park, or do
+    // synchronous log/socket work on every sampler wake. When even the
+    // independent counters stop for ten seconds, retain the one-shot
+    // stall diagnostics and send heartbeat pairs once per second.
+    const BOOL bLoadIdle = bLoading && tmNowMs-tmLastLoadMovement>=10000;
+    const BOOL bParked = iEngDwellMs>=1000 && (!bLoading || bLoadIdle);
+    const INDEX iEmitEvery = !bParked ? 20 : (bLoading ? 4 : 1);
+    if ((ctSamples%iEmitEvery)!=0) continue;
     int iGxNum, iGxMax;
     CTR_GxQueueDepth( &iGxNum, &iGxMax);
     char strLine[448];
@@ -3445,7 +3487,7 @@ static void Sam3DSWitnessSamplerProc( void *pvArg)
     // the road into the park: once per episode, when the engine
     // layer has been still for 2 s, dump the transition ring
     // oldest -> newest.
-    if( iEngDwellMs>=2000 && !bRingDumped) {
+    if( bParked && iEngDwellMs>=2000 && !bRingDumped) {
       bRingDumped = TRUE;
       for( INDEX k=0; k<SAM3DS_WITNESS_RING; k++) {
         const INDEX iSlot = (snap.iRingHead + k) % SAM3DS_WITNESS_RING;
@@ -3486,7 +3528,7 @@ static void Sam3DSWitnessSamplerProc( void *pvArg)
        * queue (cur=num=last=9). Fire only while work is actually
        * pending (num!=last), and up to 3 times. */
       static INDEX ctCensus = 0;
-      if( iEngDwellMs>=2000 && ctCensus<3 && __C3D_Context.entries!=NULL
+      if( bParked && iEngDwellMs>=2000 && ctCensus<3 && __C3D_Context.entries!=NULL
        && __C3D_Context.numEntries!=__C3D_Context.lastEntry) {
         ctCensus++;
         const u16 usLast = __C3D_Context.lastEntry;
@@ -3538,7 +3580,7 @@ static void Sam3DSWitnessSamplerProc( void *pvArg)
     // heartbeat while frames flow, and one full-res frame per
     // park episode -- requested AFTER the ring dump above, so
     // the lines are already out before any picture is attempted.
-    if( !bParked && (ctSamples % 20)==0 && snap.iFrames!=iLastShotFrames) {
+    if( !bLoading && !bParked && (ctSamples % 20)==0 && snap.iFrames!=iLastShotFrames) {
       iLastShotFrames = snap.iFrames;
       /* SAM3DS B35 (patch 42): the colour probe takes the first
        * periodic slot (one-shot; three captures run back-to-back
@@ -3547,14 +3589,14 @@ static void Sam3DSWitnessSamplerProc( void *pvArg)
        * suppresses them; the park still below outranks the hint
        * (protocol section 7.3: gates outrank the ask, and the
        * money shot is a gate, not an ask). */
-      if( !Sam3DS_bColourDone && !Sam3DS_bColourArmed) {
+      if( bVisualDiagnostics && !Sam3DS_bColourDone && !Sam3DS_bColourArmed) {
         Sam3DS_bColourArmed = TRUE;
         LightEvent_Signal( &Sam3DS_evShot);
       } else if( Sam3DS_iVidModeReq!=2) {
         Sam3DSWitnessShotRequest( 0);
       }
     }
-    if( iEngDwellMs>=2000 && !bParkShotDone) {
+    if( bParked && iEngDwellMs>=2000 && !bParkShotDone) {
       // SAM3DS B33: the episode latches on ACCEPTANCE, not on
       // the request -- a request refused by a busy slot is
       // retried on the next sample of the same episode (see
@@ -3679,6 +3721,7 @@ void Sam3DSWitnessTickNoteUpload( INDEX ctBytes, INDEX iMs)
 { (void)ctBytes; (void)iMs; }
 void Sam3DSWitnessTickNoteRead( INDEX ctBytes, INDEX iMs)
 { (void)ctBytes; (void)iMs; }
+void Sam3DSWitnessTickNoteTinyResidentRead( INDEX ctBytes) { (void)ctBytes; }
 void Sam3DSWitnessTickNoteThink(void) {}
 void Sam3DSWitnessTickNotePAA(void) {}
 void Sam3DSWitnessTickNoteSnd(void) {}
@@ -3914,6 +3957,7 @@ void CTR_GxBudgetCheck( const char *strSite)
                  (unsigned)gpuCmdBufOffset, (unsigned)gpuCmdBufSize,
                  (int)CTR_ctDrawsTotal);
       }
+      CTR_InvalidateDrawState();
       C3D_FrameSplit( 0);
       CTR_ctCmdSplits++;
       CTR_GxSubmit( 1, CTR_GXSUB_DRAW);   // the split submits one command list
@@ -3991,12 +4035,18 @@ void CTR_EndFrame(void)
   // restores nothing (the next frame's draws re-emit all state via
   // CTR_EmitState/CTR_UploadMatrices -- see Gfx_wrapper_CTR.cpp).
   // Patch 17 (Build 11): the probe at this seam is now ORIENT.
-  CTR_OrientProbe();
+  static const BOOL bVisualDiagnostics=[]()->BOOL {
+    FILE *probe=fopen("sdmc:/sam3ds/vischk.txt","rb");
+    const BOOL enabled=probe!=NULL;
+    if (probe) fclose(probe);
+    return enabled;
+  }();
+  if (bVisualDiagnostics) CTR_OrientProbe();
   // SAM3DS B35 (patch 42): SAMPLERCHK at the same seam, after
   // ORIENT -- builds its synthetics and draws its quads on the
   // first armed frame after game-on, then only sets the
   // readback request (the shot thread executes it).
-  CTR_SamplerChkProbe();
+  if (bVisualDiagnostics) CTR_SamplerChkProbe();
   // SAM3DS B38 diagnostic VISCHK: the visible sampler inquest,
   // same seam, marker-file armed (inert without the marker).
   CTR_VisChkProbe();
@@ -4781,6 +4831,7 @@ void CTR_DrawBottomLoading( const char *strDescription, FLOAT fCompleted,
   CTR_GxSubmit( 1, CTR_GXSUB_DRAW);
 
   // every state item this draw depends on, set explicitly (TESTQUAD set)
+  CTR_InvalidateDrawState(); // bottom overlay writes effect and TEV0
   C3D_CullFace( GPU_CULL_NONE);
   C3D_DepthTest( false, GPU_ALWAYS,
                  (GPU_WRITEMASK)(GPU_WRITE_RED|GPU_WRITE_GREEN|GPU_WRITE_BLUE|GPU_WRITE_ALPHA));
@@ -4969,6 +5020,7 @@ void CTR_BottomUIEnd( void)
   C3D_RenderTargetClear( CTR_pTargetBottom, C3D_CLEAR_ALL, 0x000000FFUL, 0);
   CTR_GxSubmit( 1, CTR_GXSUB_DRAW);
 
+  CTR_InvalidateDrawState(); // bottom overlay writes effect and TEV0
   C3D_CullFace( GPU_CULL_NONE);
   C3D_DepthTest( false, GPU_ALWAYS,
                  (GPU_WRITEMASK)(GPU_WRITE_RED|GPU_WRITE_GREEN|GPU_WRITE_BLUE|GPU_WRITE_ALPHA));

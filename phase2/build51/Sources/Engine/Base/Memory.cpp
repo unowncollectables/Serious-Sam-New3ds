@@ -355,9 +355,44 @@ static LightLock Sam3DSTexFrameSpillLock;
 static struct Sam3DSTexSpillLockInit {
   Sam3DSTexSpillLockInit() { LightLock_Init(&Sam3DSTexFrameSpillLock); }
 } sam3ds_texSpillLockInit;
-static struct { void *pv; SLONG size; } sam3ds_atFrameSpills[8];
+static struct { void *pv; SLONG size; BOOL transitionReserve; } sam3ds_atFrameSpills[8];
 static unsigned sam3ds_ctFrameSpills = 0;
 static size_t sam3ds_slFrameSpills = 0;
+static size_t sam3ds_slTransitionSpills = 0;
+static unsigned sam3ds_ctTextureTransitions = 0;
+
+bool Sam3DSIsTextureTransition(void)
+{
+  return __atomic_load_n(&sam3ds_ctTextureTransitions,__ATOMIC_ACQUIRE)!=0;
+}
+
+void Sam3DSTextureTransitionBegin(void)
+{
+  __atomic_add_fetch(&sam3ds_ctTextureTransitions,1,__ATOMIC_RELEASE);
+}
+void Sam3DSTextureTransitionEnd(void)
+{
+  __atomic_sub_fetch(&sam3ds_ctTextureTransitions,1,__ATOMIC_RELEASE);
+}
+
+// The ordinary 32 MiB floor remains outside a cross-level load.
+// A fragmented general heap can reject 1.33 MiB although the
+// Tomb texture loader still has >32 MiB linear free. Permit at
+// most 4 MiB of additionally reserved CPU frames during an
+// actual transition, preserving a separate 24 MiB GPU floor.
+static bool Sam3DSCanSpillFrame(size_t freeLinear,size_t requested,
+                                size_t total,size_t emergency,bool transitioning,
+                                bool &usesTransitionReserve)
+{
+  constexpr size_t MiB=1024*1024;
+  usesTransitionReserve=false;
+  if (requested>12*MiB || total>12*MiB-requested || freeLinear<requested) return false;
+  const size_t remaining=freeLinear-requested;
+  if (remaining>=32*MiB) return true;
+  if (!transitioning || remaining<24*MiB || requested>4*MiB || emergency>4*MiB-requested) return false;
+  usesTransitionReserve=true;
+  return true;
+}
 
 void *Sam3DSAllocTextureFrames(SLONG size)
 {
@@ -369,19 +404,21 @@ void *Sam3DSAllocTextureFrames(SLONG size)
     return pv;
   }
 
-  // 32 MiB remains for GPU assets; never retain more than 12 MiB
-  // on behalf of this CPU path across all workers combined.
   LightLock_Lock(&Sam3DSTexFrameSpillLock);
   const size_t before = linearSpaceFree();
-  if (before >= (size_t)size + 32*1024*1024
-      && sam3ds_slFrameSpills+(size_t)size<=12*1024*1024) {
+  bool transitionReserve=false;
+  if (Sam3DSCanSpillFrame(before,(size_t)size,sam3ds_slFrameSpills,
+        sam3ds_slTransitionSpills,__atomic_load_n(&sam3ds_ctTextureTransitions,__ATOMIC_ACQUIRE)!=0,
+        transitionReserve)) {
     for (unsigned i=0; i<ARRAYCOUNT(sam3ds_atFrameSpills); ++i) {
       if (sam3ds_atFrameSpills[i].pv!=NULL) continue;
       pv=linearAlloc(size);
       if (pv) {
         sam3ds_atFrameSpills[i].pv=pv;
         sam3ds_atFrameSpills[i].size=size;
+        sam3ds_atFrameSpills[i].transitionReserve=transitionReserve;
         sam3ds_slFrameSpills+=size;
+        if (transitionReserve) sam3ds_slTransitionSpills+=size;
         __atomic_add_fetch(&sam3ds_ctFrameSpills,1,__ATOMIC_RELEASE);
       }
       break;
@@ -389,8 +426,8 @@ void *Sam3DSAllocTextureFrames(SLONG size)
   }
   LightLock_Unlock(&Sam3DSTexFrameSpillLock);
   if (!pv) Sam3DSAllocStop("TextureFrames",size,__builtin_return_address(0));
-  CPrintF("SAM3DS TEXSPILL size=%d linfree_before_kb=%u\n",
-          (int)size,(unsigned)(before>>10));
+  CPrintF("SAM3DS TEXSPILL size=%d linfree_before_kb=%u transition_reserve=%d\n",
+          (int)size,(unsigned)(before>>10),(int)transitionReserve);
   return pv;
 }
 
@@ -407,6 +444,9 @@ static SLONG Sam3DSTextureFrameSize(void *pv, BOOL bRelease)
       linearFree(pv);
       sam3ds_atFrameSpills[i].pv=NULL;
       sam3ds_atFrameSpills[i].size=0;
+      if (sam3ds_atFrameSpills[i].transitionReserve)
+        sam3ds_slTransitionSpills-=size;
+      sam3ds_atFrameSpills[i].transitionReserve=FALSE;
       sam3ds_slFrameSpills-=size;
       __atomic_sub_fetch(&sam3ds_ctFrameSpills,1,__ATOMIC_RELEASE);
     }

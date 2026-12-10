@@ -833,6 +833,16 @@ BOOL Sam3DSParPreload_t(CDynamicArray<CTFileName> &afnm)
   INDEX ct = afnm.Count();
   if (ct <= 0) return FALSE;
 
+  // Low-headroom transition: use the existing ordered serial body,
+  // before making any stocks, worker stacks or deferred GPU uploads.
+  // The serial worker decodes and uploads one texture before the
+  // next, so its temporary CPU frames don't pile up concurrently.
+  const size_t linear=linearSpaceFree();
+  if (_lphCurrent==LCP_SIGNALLED && linear<28u*1024u*1024u) {
+    CPrintF("SAM3DS PARLOAD serial-low-headroom linear=%u items=%d\n",(unsigned)linear,(int)ct);
+    return FALSE;
+  }
+
   // Build 22: decline BEFORE any stock state is touched when no
   // worker core is proven. The caller then runs the verbatim
   // pre-B21 serial body -- a workers=0 preload IS the serial
