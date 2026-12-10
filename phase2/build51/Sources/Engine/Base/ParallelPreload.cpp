@@ -1056,8 +1056,11 @@ BOOL Sam3DSParPreload_t(CDynamicArray<CTFileName> &afnm)
       const SLONG slHeap = 64*1024*1024;   // __ctru_heap_size (SeriousSam.cpp)
       SLONG slAvail = (SLONG)mi.fordblks;
       if ((SLONG)mi.arena < slHeap) slAvail += slHeap - (SLONG)mi.arena;
-      slCapBytes = slAvail / 3;
-      if (slCapBytes > 12*1024*1024) slCapBytes = 12*1024*1024;
+      // Leave contiguous heap space for the active decompressed
+      // stream, its RGBA mip chain, and worker scratch. The cached
+      // copy is still speculative and may never be consumed.
+      slCapBytes = slAvail / 6;
+      if (slCapBytes > 4*1024*1024) slCapBytes = 4*1024*1024;
     }
 #endif
     if (slCapBytes < 2*1024*1024) slCapBytes = 2*1024*1024;

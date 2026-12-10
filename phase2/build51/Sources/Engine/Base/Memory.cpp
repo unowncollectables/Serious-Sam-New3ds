@@ -346,6 +346,95 @@ void *AllocMemory( SLONG memsize )
   return pmem;
 }
 
+
+#ifdef PLATFORM_3DS
+// Large FRMS buffers may fail on a fragmented malloc heap while linear
+// memory still has ample room. Only the texture frame allocator may
+// borrow this space, with a hard cap and a reserve for actual GPU data.
+static LightLock Sam3DSTexFrameSpillLock;
+static struct Sam3DSTexSpillLockInit {
+  Sam3DSTexSpillLockInit() { LightLock_Init(&Sam3DSTexFrameSpillLock); }
+} sam3ds_texSpillLockInit;
+static struct { void *pv; SLONG size; } sam3ds_atFrameSpills[8];
+static unsigned sam3ds_ctFrameSpills = 0;
+static size_t sam3ds_slFrameSpills = 0;
+
+void *Sam3DSAllocTextureFrames(SLONG size)
+{
+  if (size<384*1024 || size>4*1024*1024) return AllocMemory(size);
+  void *pv = malloc(size);
+  if (pv!=NULL) {
+    Sam3DSNoteBigAlloc(size, __builtin_return_address(0));
+    Sam3DSRegNoteAlloc(pv,size,__builtin_return_address(0));
+    return pv;
+  }
+
+  // 32 MiB remains for GPU assets; never retain more than 12 MiB
+  // on behalf of this CPU path across all workers combined.
+  LightLock_Lock(&Sam3DSTexFrameSpillLock);
+  const size_t before = linearSpaceFree();
+  if (before >= (size_t)size + 32*1024*1024
+      && sam3ds_slFrameSpills+(size_t)size<=12*1024*1024) {
+    for (unsigned i=0; i<ARRAYCOUNT(sam3ds_atFrameSpills); ++i) {
+      if (sam3ds_atFrameSpills[i].pv!=NULL) continue;
+      pv=linearAlloc(size);
+      if (pv) {
+        sam3ds_atFrameSpills[i].pv=pv;
+        sam3ds_atFrameSpills[i].size=size;
+        sam3ds_slFrameSpills+=size;
+        __atomic_add_fetch(&sam3ds_ctFrameSpills,1,__ATOMIC_RELEASE);
+      }
+      break;
+    }
+  }
+  LightLock_Unlock(&Sam3DSTexFrameSpillLock);
+  if (!pv) Sam3DSAllocStop("TextureFrames",size,__builtin_return_address(0));
+  CPrintF("SAM3DS TEXSPILL size=%d linfree_before_kb=%u\n",
+          (int)size,(unsigned)(before>>10));
+  return pv;
+}
+
+static SLONG Sam3DSTextureFrameSize(void *pv, BOOL bRelease)
+{
+  if (!pv || !__atomic_load_n(&sam3ds_ctFrameSpills,__ATOMIC_ACQUIRE)) return 0;
+  SLONG size=0;
+  LightLock_Lock(&Sam3DSTexFrameSpillLock);
+  for (unsigned i=0; i<ARRAYCOUNT(sam3ds_atFrameSpills); ++i) {
+    if (sam3ds_atFrameSpills[i].pv!=pv) continue;
+    size=sam3ds_atFrameSpills[i].size;
+    if (bRelease) {
+      Sam3DSTexUntag(pv);
+      linearFree(pv);
+      sam3ds_atFrameSpills[i].pv=NULL;
+      sam3ds_atFrameSpills[i].size=0;
+      sam3ds_slFrameSpills-=size;
+      __atomic_sub_fetch(&sam3ds_ctFrameSpills,1,__ATOMIC_RELEASE);
+    }
+    break;
+  }
+  LightLock_Unlock(&Sam3DSTexFrameSpillLock);
+  return size;
+}
+
+void Sam3DSFreeTextureFrames(void *pv)
+{
+  if (!Sam3DSTextureFrameSize(pv,TRUE)) FreeMemory(pv);
+}
+
+void Sam3DSGrowTextureFrames(void **ppv, SLONG size)
+{
+  const SLONG old=Sam3DSTextureFrameSize(*ppv,FALSE);
+  if (!old) {
+    GrowMemory(ppv,size);
+    return;
+  }
+  void *pv=Sam3DSAllocTextureFrames(size);
+  memcpy(pv,*ppv,(size_t)(size<old ? size : old));
+  Sam3DSFreeTextureFrames(*ppv);
+  *ppv=pv;
+}
+#endif
+
 #ifdef _MSC_VER
 #ifndef NDEBUG
 void *_debug_AllocMemory( SLONG memsize, int iType, const char *strFile, int iLine)

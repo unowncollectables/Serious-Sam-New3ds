@@ -1051,6 +1051,12 @@ struct CTRTexObj {
 };
 #define CTR_MAXTEXTURES 8192 /* SAM3DS B39 root fix: was 1024; live population ~1156+ (file textures + per-polygon shadow maps + probes) exhausted it in-game, so late-generated HUD/shadow objects failed ctr_GenerateTexture, stayed handle 0, and drew untextured. CTRTexObj is ~100 B, so 8192 slots cost ~0.8 MB BSS against the 178 MB mode. */
 static CTRTexObj  CTR_aTex[CTR_MAXTEXTURES];
+// Positive hints only. The record's live name is checked on every hit,
+// so deletion, slot reuse, mode changes and collisions cannot alias it.
+static const unsigned CTR_ctTexHints = 16384;
+static u16 CTR_aiTexHintSlot[CTR_ctTexHints];
+static_assert(CTR_MAXTEXTURES<65535, "hint uses 1-based 16-bit indices");
+
 static ULONG      CTR_ulNextTexName = 1;
 static CTRTexObj *CTR_apBoundTex[GFX_MAXTEXUNITS] = { NULL, NULL, NULL, NULL };
 
@@ -1421,6 +1427,67 @@ static inline u32 CTR_CoordLimitDelta(FLOAT f)
   return (bits & 0x7fffffffU) - 0x4b189680U;
 }
 
+// Legacy engine structs are packed even when their arrays are word-aligned.
+static inline FLOAT CTR_StageReadAligned(const void *p, unsigned offset)
+{
+  const UBYTE *bytes=(const UBYTE*)__builtin_assume_aligned(p,4);
+  FLOAT f;
+  memcpy(&f,bytes+offset,sizeof(f));
+  return f;
+}
+static inline bool CTR_CanStageAligned(void)
+{
+  static_assert(sizeof(GFXVertex4)%4==0 && offsetof(GFXVertex4,x)==0
+    && offsetof(GFXVertex4,y)==4 && offsetof(GFXVertex4,z)==8, "packed xyz layout");
+  static_assert(sizeof(GFXTexCoord)==8 && sizeof(GFXTexCoord4)==16
+    && offsetof(GFXTexCoord4,s)==0 && offsetof(GFXTexCoord4,t)==4
+    && offsetof(GFXTexCoord4,r)==8 && offsetof(GFXTexCoord4,q)==12, "packed UV layouts");
+  const u32 uTex=CTR_bTexArrSet[0] ? (u32)CTR_aptexArray[0] : 0;
+  return (((u32)CTR_pvtxArray | uTex)&3)==0;
+}
+template <bool bAligned>
+static __attribute__((noinline)) bool CTR_StageVertices(CTRVtx *pvStage, INDEX iMin, INDEX ctVtx)
+{
+  const GFXTexCoord  *ptex2 = CTR_bTexArrSet[0] ? CTR_aptexArray[0] : NULL;
+  const GFXTexCoord4 *ptex4 = (const GFXTexCoord4*)ptex2;
+  const BOOL bTex4 = CTR_abTex4[0];
+  const BOOL bColArr = GFX_bColorArray && CTR_pcolArray!=NULL;
+  u32 uPosMask = 0x80000000U;
+  for( INDEX iS=0; iS<ctVtx; iS++) {
+    const INDEX i = iMin + iS;   // B45: source index (staged slot iS)
+    CTRVtx &dv = pvStage[iS];
+    const void *pv = &CTR_pvtxArray[i];
+    const FLOAT fX=bAligned ? CTR_StageReadAligned(pv,0) : CTR_pvtxArray[i].x;
+    const FLOAT fY=bAligned ? CTR_StageReadAligned(pv,4) : CTR_pvtxArray[i].y;
+    const FLOAT fZ=bAligned ? CTR_StageReadAligned(pv,8) : CTR_pvtxArray[i].z;
+    dv.x = fX; dv.y = fY; dv.z = fZ;
+    // AND accumulates one pass/fail bit without a branch per coordinate.
+    uPosMask &= CTR_CoordLimitDelta(fX) & CTR_CoordLimitDelta(fY) & CTR_CoordLimitDelta(fZ);
+    if( ptex2!=NULL && bAligned) {
+      const void *pt = bTex4 ? (const void*)&ptex4[i] : (const void*)&ptex2[i];
+      dv.s = CTR_StageReadAligned(pt,0); dv.t = CTR_StageReadAligned(pt,4);
+      if( bTex4) { dv.r = CTR_StageReadAligned(pt,8); dv.q = CTR_StageReadAligned(pt,12); }
+      else       { dv.r = 0.0f; dv.q = 1.0f; }
+    } else if( ptex2!=NULL) {
+      if( bTex4) { dv.s = ptex4[i].s; dv.t = ptex4[i].t; dv.r = ptex4[i].r; dv.q = ptex4[i].q; }
+      else       { dv.s = ptex2[i].uv.u; dv.t = ptex2[i].uv.v; dv.r = 0.0f; dv.q = 1.0f; }
+    } else { dv.s = 0.0f; dv.t = 0.0f; dv.r = 0.0f; dv.q = 1.0f; }
+    if( bColArr) {
+      const GFXColor &sc = CTR_pcolArray[i];
+      /* SAM3DS B36 (patch 43, F1): multiplies by 1/255, not
+       * divides -- four float divides per vertex was the walk
+       * research's cheapest named waste (this loop is the
+       * per-vertex staging every brush polygon pays). */
+      dv.cr = sc.ub.r*(1.0f/255.0f); dv.cg = sc.ub.g*(1.0f/255.0f);
+      dv.cb = sc.ub.b*(1.0f/255.0f); dv.ca = sc.ub.a*(1.0f/255.0f);
+    } else {
+      dv.cr = CTR_afConstColor[0]; dv.cg = CTR_afConstColor[1];
+      dv.cb = CTR_afConstColor[2]; dv.ca = CTR_afConstColor[3];
+    }
+  }
+  return uPosMask==0;
+}
+
 static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
 {
   if( !CTR_bC3DInit || !CTR_bInFrame) return;
@@ -1483,42 +1550,15 @@ static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
   // stage vertices (expanded to the shader's interleaved layout)
   CTRVtx *pvStage = (CTRVtx*)CTR_StageAlloc( sizeof(CTRVtx) * ctVtx);
   if( pvStage==NULL) return;
-  const GFXTexCoord  *ptex2 = CTR_bTexArrSet[0] ? CTR_aptexArray[0] : NULL;
-  const GFXTexCoord4 *ptex4 = (const GFXTexCoord4*)ptex2;
-  const BOOL bTex4 = CTR_abTex4[0];
-  const BOOL bColArr = GFX_bColorArray && CTR_pcolArray!=NULL;
-  u32 uPosMask = 0x80000000U;
-  for( INDEX iS=0; iS<ctVtx; iS++) {
-    const INDEX i = iMin + iS;   // B45: source index (staged slot iS)
-    CTRVtx &dv = pvStage[iS];
-    const GFXVertex4 &sv = CTR_pvtxArray[i];
-    const FLOAT fX=sv.x, fY=sv.y, fZ=sv.z;
-    dv.x = fX; dv.y = fY; dv.z = fZ;
-    // AND accumulates one pass/fail bit without a branch per coordinate.
-    uPosMask &= CTR_CoordLimitDelta(fX) & CTR_CoordLimitDelta(fY) & CTR_CoordLimitDelta(fZ);
-    if( ptex2!=NULL) {
-      if( bTex4) { dv.s = ptex4[i].s; dv.t = ptex4[i].t; dv.r = ptex4[i].r; dv.q = ptex4[i].q; }
-      else       { dv.s = ptex2[i].uv.u; dv.t = ptex2[i].uv.v; dv.r = 0.0f; dv.q = 1.0f; }
-    } else { dv.s = 0.0f; dv.t = 0.0f; dv.r = 0.0f; dv.q = 1.0f; }
-    if( bColArr) {
-      const GFXColor &sc = CTR_pcolArray[i];
-      /* SAM3DS B36 (patch 43, F1): multiplies by 1/255, not
-       * divides -- four float divides per vertex was the walk
-       * research's cheapest named waste (this loop is the
-       * per-vertex staging every brush polygon pays). */
-      dv.cr = sc.ub.r*(1.0f/255.0f); dv.cg = sc.ub.g*(1.0f/255.0f);
-      dv.cb = sc.ub.b*(1.0f/255.0f); dv.ca = sc.ub.a*(1.0f/255.0f);
-    } else {
-      dv.cr = CTR_afConstColor[0]; dv.cg = CTR_afConstColor[1];
-      dv.cb = CTR_afConstColor[2]; dv.ca = CTR_afConstColor[3];
-    }
-  }
+  const bool bAligned=CTR_CanStageAligned();
+  const bool bBadPos=bAligned ? CTR_StageVertices<true>(pvStage,iMin,ctVtx)
+                              : CTR_StageVertices<false>(pvStage,iMin,ctVtx);
   /* SAM3DS B46: the vertex flush moved below the index staging (one
    * flush for both). */
   /* SAM3DS B45 (patch 52, item 2): a vertex at NaN/inf or a
    * position no level has is dropped with its draw (B45 BADPOS);
    * the log names the texture so the asset can be found. */
-  if( uPosMask==0) {
+  if( bBadPos) {
     CTR_ctBadPosDraws++;
     if( CTR_ctBadPosDraws<=16 || (CTR_ctBadPosDraws%256)==0) {
       CTRTexObj *ptxB = CTR_apBoundTex[0];
@@ -1871,11 +1911,45 @@ static void CTR_SwizzleLevel( UBYTE *pubDst, size_t slDst, const UBYTE *pubSrcLi
   }
 }
 
+// Tile directly into newly allocated linear texture storage. Source
+// is unpadded engine RGBA; REV gives the GPU's ABGR byte order. Every
+// tile slot is written exactly once, including edge-clamped NPOT axes.
+static void CTR_TileEngineRGBA( u32 *puDst, const u32 *puSrc,
+                                PIX pixSW, PIX pixSH, PIX pixLW, PIX pixLH)
+{
+  static const unsigned char axMorton[8] = {0,1,4,5,16,17,20,21};
+  static const unsigned char ayMorton[8] = {0,2,8,10,32,34,40,42};
+  for( PIX ty=0; ty<pixLH; ty+=8) {
+    for( PIX tx=0; tx<pixLW; tx+=8, puDst+=64) {
+      for( PIX y=0; y<8; ++y) {
+        const PIX sy = Min( pixSH-1, pixLH-1-ty-y);
+        const u32 *puRow = puSrc + (size_t)sy*pixSW;
+        if( tx+7 < pixSW) {
+          for( PIX x=0; x<8; ++x) {
+            puDst[ayMorton[y]+axMorton[x]] = __builtin_bswap32(puRow[tx+x]);
+          }
+        } else {
+          for( PIX x=0; x<8; ++x) {
+            puDst[ayMorton[y]+axMorton[x]] = __builtin_bswap32(puRow[Min(tx+x,pixSW-1)]);
+          }
+        }
+      }
+    }
+  }
+}
+
 static CTRTexObj *CTR_FindTex( ULONG ulName)
 {
   if( ulName==0) return NULL;
+  const unsigned iHint = ulName & (CTR_ctTexHints-1);
+  const unsigned iSlot1 = CTR_aiTexHintSlot[iHint];
+  if( iSlot1!=0 && CTR_aTex[iSlot1-1].ulName==ulName)
+    return &CTR_aTex[iSlot1-1];
   for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
-    if( CTR_aTex[i].ulName==ulName) return &CTR_aTex[i];
+    if( CTR_aTex[i].ulName==ulName) {
+      CTR_aiTexHintSlot[iHint] = (u16)(i+1);
+      return &CTR_aTex[i];
+    }
   }
   return NULL;
 }
@@ -1898,6 +1972,7 @@ static CTRTexObj *CTR_CreateTexEntry( ULONG ulName)
     if( CTR_aTex[i].ulName==0) {
       memset( &CTR_aTex[i], 0, sizeof(CTRTexObj));
       CTR_aTex[i].ulName = ulName;
+      CTR_aiTexHintSlot[ulName & (CTR_ctTexHints-1)] = (u16)(i+1);
       return &CTR_aTex[i];
     }
   }
@@ -3757,7 +3832,8 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     C3D_TexDelete( &ptx->tex);
     ptx->bAllocated = FALSE;
   }
-  if( !ptx->bAllocated) {
+  const BOOL bNewTexture = !ptx->bAllocated;
+  if( bNewTexture) {
     C3D_TexInitParams prm = { (u16)pixPW, (u16)pixPH, (u8)(ctLevels-1), GPU_RGBA8, GPU_TEX_2D, false };
     if( !C3D_TexInitWithParams( &ptx->tex, NULL, prm)) {
       CPrintF( TRANS("SAM3DS CTR: C3D_TexInit %dx%d x%d levels failed\n"), pixPW, pixPH, ctLevels);
@@ -3853,9 +3929,17 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     BOOL bStageBorrowed = bPrepClaimed
       && prepClaim.apubStage[iLevel]!=NULL
       && prepClaim.aslStage[iLevel]==(size_t)(pixLW/8) * (pixLH/8) * 64 * 4;
+    const size_t slLevel = C3D_TexCalcLevelSize( ptx->tex.size, iLevel);
+    const size_t slExpect = (size_t)(pixLW/8) * (pixLH/8) * 64 * 4;
+    // Newly owned linear storage only; the unchanged fallback handles
+    // prepared buffers, existing textures and unusual layout sizes.
+    UBYTE *pubDirect = (bNewTexture && !bPrepClaimed && slLevel==slExpect)
+      ? (UBYTE*)C3D_Tex2DGetImagePtr( &ptx->tex, iLevel, NULL) : NULL;
     UBYTE *pubLin = NULL;
     BOOL bLinBorrowed = FALSE;
-    if( bPrepClaimed && iLevel==0 && prepClaim.pubLin0!=NULL) {
+    if( pubDirect!=NULL) {
+      // No padded intermediate buffer is needed for the fused write.
+    } else if( bPrepClaimed && iLevel==0 && prepClaim.pubLin0!=NULL) {
       pubLin = prepClaim.pubLin0;
       bLinBorrowed = TRUE;
     } else if( bStageBorrowed) {
@@ -3873,7 +3957,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
                 (unsigned)ptx->ulName, (int)pixLW, (int)pixLH, (int)iLevel);
       Sam3DSTexTag( pubLin, (SLONG)((size_t)pixLW * pixLH * 4), strTexLabel);
     }
-    if( pubLin==NULL && !bStageBorrowed) {
+    if( pubLin==NULL && !bStageBorrowed && pubDirect==NULL) {
       // patch 10/F1: never fail silently (was a bare return)
       CPrintF( TRANS("SAM3DS CTR: upload linear malloc failed %dx%d level %d\n"),
                (int)pixLW, (int)pixLH, (int)iLevel);
@@ -3901,10 +3985,15 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     // readback from tex 1 to every texture, per the texture-verdict
     // spec section 4. Two texel reads per upload; no rendering change.
     if( iLevel==0) {
-      const UBYTE *pub00 = pubLin;
-      const UBYTE *pubCC = pubLin + ((size_t)(pixLH/2)*pixLW + (pixLW/2))*4;
-      ptx->ubSrc00[0] = pub00[3]; ptx->ubSrc00[1] = pub00[2]; ptx->ubSrc00[2] = pub00[1];
-      ptx->ubSrcCC[0] = pubCC[3]; ptx->ubSrcCC[1] = pubCC[2]; ptx->ubSrcCC[2] = pubCC[1];
+      const UBYTE *pub00 = pubLin ? pubLin : (const UBYTE*)pulLevel;
+      const UBYTE *pubCC = pubLin
+        ? pubLin + ((size_t)(pixLH/2)*pixLW + pixLW/2)*4
+        : (const UBYTE*)(pulLevel + (size_t)Min(pixLH/2,pixSH-1)*pixSW
+                                           + Min(pixLW/2,pixSW-1));
+      ptx->ubSrc00[0] = pub00[pubLin?3:0]; ptx->ubSrc00[1] = pub00[pubLin?2:1];
+      ptx->ubSrc00[2] = pub00[pubLin?1:2];
+      ptx->ubSrcCC[0] = pubCC[pubLin?3:0]; ptx->ubSrcCC[1] = pubCC[pubLin?2:1];
+      ptx->ubSrcCC[2] = pubCC[pubLin?1:2];
       ptx->bHasSrcTexels = TRUE;
       // Build 19 (investigation section 4, seam 3): extend the
       // stored capture with the FNV-1a checksum over the SOURCE
@@ -3949,13 +4038,11 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
         }
       }
     }
-    // swizzle + upload via citro3d (never write texture memory directly)
-    const size_t slLevel = C3D_TexCalcLevelSize( ptx->tex.size, iLevel);
+    // Check the citro3d layout before either tiled write path.
     // patch 10/F1: cross-check citro3d's level size against the tiled
     // size implied by our staging dims (pixLW/pixLH). On mismatch, log
     // the numbers, keep level 0, and skip the rest of the chain -- a
     // size disagreement here is how a swizzle stomp would be born.
-    const size_t slExpect = (size_t)(pixLW/8) * (pixLH/8) * 64 * 4;
     if( slLevel != slExpect) {
       CPrintF( TRANS("SAM3DS CTR: level size mismatch %dx%d level %d: citro3d %d vs staging %d -- level 0 only\n"),
                (int)pixLW, (int)pixLH, (int)iLevel, (int)slLevel, (int)slExpect);
@@ -3991,7 +4078,11 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     // both); the canary check below verifies it exactly as it
     // verifies an inline buffer.
     UBYTE *pubStage = NULL;
-    if( bStageBorrowed && slLevel==prepClaim.aslStage[iLevel]) {
+    if( pubDirect!=NULL) {
+      pubStage = pubDirect;
+      CTR_TileEngineRGBA( (u32*)pubDirect, (const u32*)pulLevel,
+                          pixSW, pixSH, pixLW, pixLH);
+    } else if( bStageBorrowed && slLevel==prepClaim.aslStage[iLevel]) {
       pubStage = prepClaim.apubStage[iLevel];
     } else {
       bStageBorrowed = FALSE;   // citro3d size disagrees: inline staging
@@ -4001,7 +4092,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     // buffer -- its 8x8 RGBA8 tiles are the exact 256 B records of
     // build16/sprayer-source-audit.md. Tag size excludes the
     // 64-byte canary tail.
-    if( pubStage!=NULL && !bStageBorrowed) {
+    if( pubDirect==NULL && pubStage!=NULL && !bStageBorrowed) {
       char strTexLabel[64];
       snprintf( strTexLabel, sizeof(strTexLabel), "stage:tex=%u %dx%d lv%d",
                 (unsigned)ptx->ulName, (int)pixLW, (int)pixLH, (int)iLevel);
@@ -4015,7 +4106,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
       if( bPrepClaimed) CTR_PrepFreeItemBuffers( &prepClaim);
       return;
     }
-    if( !bStageBorrowed) {
+    if( pubDirect==NULL && !bStageBorrowed) {
       memset( pubStage + slLevel, 0xA5, 64);
       CTR_SwizzleLevel( pubStage, slLevel, pubLin, pixLW, pixLH);
     }
@@ -4031,9 +4122,12 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
       const PIX pixCY[4] = { 0, 0, pixLH-1, pixLH-1 };
       INDEX aiSrc[4][4], aiStg[4][4];
       for( INDEX iC=0; iC<4; iC++) {
-        const UBYTE *pubS = pubLin + ((size_t)pixCY[iC]*pixLW + pixCX[iC])*4;
-        aiSrc[iC][0] = pubS[3]; aiSrc[iC][1] = pubS[2];
-        aiSrc[iC][2] = pubS[1]; aiSrc[iC][3] = pubS[0];
+        const UBYTE *pubS = pubLin
+          ? pubLin + ((size_t)pixCY[iC]*pixLW + pixCX[iC])*4
+          : (const UBYTE*)(pulLevel + (size_t)Min(pixCY[iC],pixSH-1)*pixSW
+                                    + Min(pixCX[iC],pixSW-1));
+        aiSrc[iC][0] = pubS[pubLin?3:0]; aiSrc[iC][1] = pubS[pubLin?2:1];
+        aiSrc[iC][2] = pubS[pubLin?1:2]; aiSrc[iC][3] = pubS[pubLin?0:3];
         const PIX pixTX = pixCX[iC]/8, pixTY = pixCY[iC]/8;
         const size_t slT = ((size_t)pixTY * (pixLW/8) + pixTX) * 256
                          + CTR_MortonIndex( pixCX[iC]%8, pixCY[iC]%8) * 4;
@@ -4054,13 +4148,13 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     }
     if( pubLin!=NULL && !bLinBorrowed) { Sam3DSTexUntag( pubLin); free( pubLin); }
     BOOL bCanaryOK = TRUE;
-    for( INDEX iCanary=0; iCanary<64; iCanary++) {
+    for( INDEX iCanary=0; pubDirect==NULL && iCanary<64; iCanary++) {
       if( pubStage[slLevel+iCanary] != 0xA5) { bCanaryOK = FALSE; break; }
     }
     if( !bCanaryOK) {
       CPrintF( TRANS("SAM3DS CTR: swizzle canary stomped %dx%d level %d -- chain aborted\n"),
                (int)pixLW, (int)pixLH, (int)iLevel);
-      if( !bStageBorrowed) { Sam3DSTexUntag( pubStage); free( pubStage); }
+      if( pubDirect==NULL && !bStageBorrowed) { Sam3DSTexUntag( pubStage); free( pubStage); }
       break;   // do not upload from a stomped buffer
     }
     // Build 8 (patch 14, crash-analysis-build7.md): NO budget check
@@ -4074,7 +4168,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     // budget check at this function's entry ("upload") still bounds
     // the frame; the per-level CTR_GxSubmit bookkeeping is kept as
     // conservative accounting for genuinely queue-consuming work.
-    C3D_TexLoadImage( &ptx->tex, pubStage, GPU_TEXFACE_2D, iLevel);
+    if( pubDirect==NULL) C3D_TexLoadImage( &ptx->tex, pubStage, GPU_TEXFACE_2D, iLevel);
     /* SAM3DS B36 (patch 43, M4): NO budget booking here any
      * more. TexLoadImage is a synchronous CPU memcpy into
      * linear memory -- it submits ZERO GX queue entries (the
@@ -4178,7 +4272,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
                  (unsigned)ptx->ulSrcChk);
       }
     }
-    if( !bStageBorrowed) { Sam3DSTexUntag( pubStage); free( pubStage); }
+    if( pubDirect==NULL && !bStageBorrowed) { Sam3DSTexUntag( pubStage); free( pubStage); }
     // advance to the next engine mip level
     pulLevel += (size_t)pixSW * pixSH;
   }

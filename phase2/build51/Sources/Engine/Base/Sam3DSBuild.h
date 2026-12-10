@@ -25,7 +25,7 @@
 #define SAM3DS_BUILD_H
 
 #define SAM3DS_BUILD_NUMBER 51
-#define SAM3DS_BUILD_REVISION 2
+#define SAM3DS_BUILD_REVISION 3
 
 #define SAM3DS_STR_(x) #x
 #define SAM3DS_STR(x) SAM3DS_STR_(x)
