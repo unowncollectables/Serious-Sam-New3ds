@@ -46,6 +46,7 @@
 #include <Engine/Base/Console.h>      // CPrintF (not pulled in by this TU)
 #include <Engine/Base/Memory.h>       // SAM3DS patch 21: Sam3DSTexTag/Untag
 #include <Engine/Base/Translation.h>  // TRANS
+#include <limits>                    // IEEE-754 vertex range check
 #include <c3d/uniforms.h>             // C3D_FVUnif store (patch 15 UNIFLOG)
 
 /* ------------------------------------------------------------------ */
@@ -1405,6 +1406,21 @@ static void CTR_DrawVolumeFrameEnd(void)
   CTR_ctFrameBigVtx = 0; CTR_ctFrameBigIdx = 0; CTR_ctFrameBigAll = 0; CTR_ulFrameBigTex = 0;
 }
 
+/* A binary32 value is strictly within (-1e7f, 1e7f) iff the magnitude
+ * bits are below 0x4b189680. For a 31-bit magnitude the high bit of
+ * (magnitude - limit) is therefore 1 iff valid. Both signs of zero,
+ * the exact boundary, infinity and every NaN keep B45's verdict.
+ * memcpy gives an alias-safe bit cast that devkitARM inlines.
+ */
+static inline u32 CTR_CoordLimitDelta(FLOAT f)
+{
+  static_assert(sizeof(FLOAT)==sizeof(u32) && std::numeric_limits<FLOAT>::is_iec559,
+                "CTR vertex validation requires IEEE binary32");
+  u32 bits;
+  memcpy(&bits, &f, sizeof(bits));
+  return (bits & 0x7fffffffU) - 0x4b189680U;
+}
+
 static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
 {
   if( !CTR_bC3DInit || !CTR_bInFrame) return;
@@ -1471,14 +1487,15 @@ static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
   const GFXTexCoord4 *ptex4 = (const GFXTexCoord4*)ptex2;
   const BOOL bTex4 = CTR_abTex4[0];
   const BOOL bColArr = GFX_bColorArray && CTR_pcolArray!=NULL;
-  BOOL bBadPos = FALSE;
+  u32 uPosMask = 0x80000000U;
   for( INDEX iS=0; iS<ctVtx; iS++) {
     const INDEX i = iMin + iS;   // B45: source index (staged slot iS)
     CTRVtx &dv = pvStage[iS];
     const GFXVertex4 &sv = CTR_pvtxArray[i];
-    dv.x = sv.x; dv.y = sv.y; dv.z = sv.z;
-    // B45: NaN fails every compare; |coord| > 1e7 m is no level.
-    if( !(sv.x>-1e7f && sv.x<1e7f && sv.y>-1e7f && sv.y<1e7f && sv.z>-1e7f && sv.z<1e7f)) bBadPos = TRUE;
+    const FLOAT fX=sv.x, fY=sv.y, fZ=sv.z;
+    dv.x = fX; dv.y = fY; dv.z = fZ;
+    // AND accumulates one pass/fail bit without a branch per coordinate.
+    uPosMask &= CTR_CoordLimitDelta(fX) & CTR_CoordLimitDelta(fY) & CTR_CoordLimitDelta(fZ);
     if( ptex2!=NULL) {
       if( bTex4) { dv.s = ptex4[i].s; dv.t = ptex4[i].t; dv.r = ptex4[i].r; dv.q = ptex4[i].q; }
       else       { dv.s = ptex2[i].uv.u; dv.t = ptex2[i].uv.v; dv.r = 0.0f; dv.q = 1.0f; }
@@ -1501,7 +1518,7 @@ static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
   /* SAM3DS B45 (patch 52, item 2): a vertex at NaN/inf or a
    * position no level has is dropped with its draw (B45 BADPOS);
    * the log names the texture so the asset can be found. */
-  if( bBadPos) {
+  if( uPosMask==0) {
     CTR_ctBadPosDraws++;
     if( CTR_ctBadPosDraws<=16 || (CTR_ctBadPosDraws%256)==0) {
       CTRTexObj *ptxB = CTR_apBoundTex[0];
@@ -3485,6 +3502,23 @@ struct CTRDeferredUpload {
 };
 static CTRDeferredUpload CTR_aDeferred[CTR_M5_MAXDEFER];
 static INDEX CTR_ctDeferred = 0;
+
+// Before releasing unused level textures, ensure both queued draws and
+// deferred CPU uploads have stopped referring to their backing memory.
+// Never force-delete on a timeout; use the engine's original cleanup then.
+BOOL Sam3DSCanTrimLevelTextures(void)
+{
+  if (!CTR_bC3DInit) return TRUE;
+  if (CTR_ctDeferred != 0 || __C3D_Context.entries == NULL) return FALSE;
+  if (CTR_bInFrame) C3D_FrameSplit(0);
+  return gxCmdQueueWait(&__C3D_Context, 100000000LL);  // 100 ms in ns
+}
+
+ULONG Sam3DSLevelTextureFreeKB(void)
+{
+  return (ULONG)(linearSpaceFree() >> 10);
+}
+
 static BOOL  CTR_bInDeferredCompletion = FALSE;
 static ULONG CTR_ulM5FrameKey = 0;
 static INDEX CTR_ctM5FirstThisFrame = 0;
