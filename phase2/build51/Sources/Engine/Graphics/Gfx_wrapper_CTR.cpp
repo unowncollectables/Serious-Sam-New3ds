@@ -46,6 +46,7 @@
 #include <Engine/Base/Console.h>      // CPrintF (not pulled in by this TU)
 #include <Engine/Base/Memory.h>       // SAM3DS patch 21: Sam3DSTexTag/Untag
 #include <Engine/Base/Translation.h>  // TRANS
+#include <limits>                    // IEEE-754 vertex range check
 #include <c3d/uniforms.h>             // C3D_FVUnif store (patch 15 UNIFLOG)
 
 /* ------------------------------------------------------------------ */
@@ -55,6 +56,10 @@
 // matrices in row-major math convention: clip_i = sum_j M[i][j] * v_j
 static FLOAT CTR_afProj[16];       // projection (ortho/frustum)
 static FLOAT CTR_afView[16];       // view (modelview)
+// Cache the CPU math, not GPU state: overlays can overwrite the uniforms.
+static C3D_Mtx CTR_mtxMvp;
+static FLOAT CTR_afMvpDepth[2];
+static BOOL CTR_bMvpDirty = TRUE;
 // per-unit texture matrix. MUST default to IDENTITY -- that is GL's
 // texture-matrix default, and the engine relies on it: outside terrain
 // rendering NOTHING ever calls gfxSetTextureMatrix, so whatever sits
@@ -67,6 +72,10 @@ static FLOAT CTR_afView[16];       // view (modelview)
 // Patch 16 (Build 10): CTR_InitMatrixState() below identities all
 // units at context creation (crash-analysis-build9.md).
 static FLOAT CTR_afTexMtx[GFX_MAXTEXUNITS][16]; // per-unit texture matrix
+// Cache the CPU packing only. The live citro3d uniform may be overwritten
+// by an overlay/probe and must still be compared at each draw.
+static C3D_Mtx CTR_mtxTexUnit0;
+static BOOL CTR_bTexMatrixDirty = TRUE;
 static BOOL  CTR_bProjSet = FALSE;
 
 // bound arrays (set by the array pointers, consumed by DrawElements)
@@ -98,6 +107,8 @@ static void CTR_MtxIdentity( FLOAT *pf)
 // draw, and UNIFLOG proved the composed MVP sane on hardware.)
 void CTR_InitMatrixState(void)
 {
+  CTR_bMvpDirty = TRUE;
+  CTR_bTexMatrixDirty = TRUE;
   for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) {
     CTR_MtxIdentity( CTR_afTexMtx[iUnit]);
   }
@@ -137,9 +148,14 @@ static void CTR_MtxToC3D( C3D_Mtx *pOut, const FLOAT *pf)
   }
 }
 
-// compose MVP = proj x view, fold tilt + depth-range, upload both uniforms
-static void CTR_UploadMatrices(void)
+// CPU-only derivation; the caller still checks citro3d's live uniform store.
+static const C3D_Mtx &CTR_DeriveMvp(void)
 {
+  const FLOAT afDepth[2] = { GFX_fMinDepthRange, GFX_fMaxDepthRange };
+  if (!CTR_bMvpDirty
+      && memcmp(CTR_afMvpDepth, afDepth, sizeof(afDepth))==0) {
+    return CTR_mtxMvp;
+  }
   FLOAT afMVP[16];
   CTR_MtxMultiply( afMVP, CTR_afProj, CTR_afView);
 
@@ -165,6 +181,14 @@ static void CTR_UploadMatrices(void)
     afFold[2*4+j] =  fA*afMVP[2*4+j] + fB*afMVP[3*4+j];
     afFold[3*4+j] =  afMVP[3*4+j];
   }
+  CTR_MtxToC3D(&CTR_mtxMvp, afFold);
+  memcpy(CTR_afMvpDepth, afDepth, sizeof(afDepth));
+  CTR_bMvpDirty = FALSE;
+  return CTR_mtxMvp;
+}
+
+static void CTR_UploadMatrices(void)
+{
   /* SAM3DS B46 (patch 53, FPS item 2): skip a uniform upload whose
    * value already sits in citro3d's uniform store. Every draw used
    * to re-upload both matrices (8 vec4 writes + dirty flags + GPU
@@ -172,16 +196,18 @@ static void CTR_UploadMatrices(void)
    * comparison is against C3D_FVUnif itself -- the store the next
    * draw flushes from -- so any other writer (bottom UI, clears)
    * is accounted for automatically. */
-  C3D_Mtx mtx;
-  CTR_MtxToC3D( &mtx, afFold);
-  if( memcmp( &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocMVP], mtx.r, sizeof(mtx.r))!=0) {
-    C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocMVP, &mtx);
+  const C3D_Mtx &mtxMvp = CTR_DeriveMvp();
+  if( memcmp( &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocMVP], mtxMvp.r, sizeof(mtxMvp.r))!=0) {
+    C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocMVP, &mtxMvp);
   }
 
-  // texture matrix for unit 0 (identity when the engine never set one)
-  CTR_MtxToC3D( &mtx, CTR_afTexMtx[0]);
-  if( memcmp( &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocTexMtx], mtx.r, sizeof(mtx.r))!=0) {
-    C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocTexMtx, &mtx);
+  // Texture matrix for unit 0 (identity when the engine never set one).
+  if (CTR_bTexMatrixDirty) {
+    CTR_MtxToC3D(&CTR_mtxTexUnit0,CTR_afTexMtx[0]);
+    CTR_bTexMatrixDirty=FALSE;
+  }
+  if( memcmp( &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocTexMtx], CTR_mtxTexUnit0.r, sizeof(CTR_mtxTexUnit0.r))!=0) {
+    C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocTexMtx, &CTR_mtxTexUnit0);
   }
 
   // patch 15 UNIFLOG (Build 9): for the first 8 uploads, read the MVP
@@ -392,6 +418,7 @@ static void ctr_SetOrtho( const FLOAT fLeft, const FLOAT fRight, const FLOAT fTo
   CTR_afProj[5]  = fSy;  CTR_afProj[7]  = -(fTop+fBottom)/(fTop-fBottom);
   CTR_afProj[10] = fSz;  CTR_afProj[11] = -(fFar+fNear)/(fFar-fNear);
   CTR_bProjSet = TRUE;
+  CTR_bMvpDirty = TRUE;
 }
 
 static void ctr_SetFrustum( const FLOAT fLeft, const FLOAT fRight,
@@ -419,6 +446,7 @@ static void ctr_SetFrustum( const FLOAT fLeft, const FLOAT fRight,
   CTR_afProj[11] = fD;
   CTR_afProj[14] = -1.0f;
   CTR_bProjSet = TRUE;
+  CTR_bMvpDirty = TRUE;
 
   // patch 17 (lane B, marker d3): one-shot frustum numbers for the
   // first perspective setups, so the log proves the frustum the world
@@ -440,12 +468,14 @@ static void ctr_SetViewMatrix( const FLOAT *pfMatrix)
   GFX_bViewMatrix = (pfMatrix!=NULL);
   if( pfMatrix!=NULL) CTR_MtxFromGL( CTR_afView, pfMatrix);
   else CTR_MtxIdentity( CTR_afView);
+  CTR_bMvpDirty = TRUE;
 }
 
 static void ctr_SetTextureMatrix( const FLOAT *pfMatrix)
 {
   if( pfMatrix!=NULL) CTR_MtxFromGL( CTR_afTexMtx[GFX_iActiveTexUnit], pfMatrix);
   else CTR_MtxIdentity( CTR_afTexMtx[GFX_iActiveTexUnit]);
+  if (GFX_iActiveTexUnit==0) CTR_bTexMatrixDirty=TRUE;
 }
 
 
@@ -607,6 +637,19 @@ static void ctr_SetConstantColor( COLOR col)
   CTR_afConstColor[3] = gfxcol.ub.a/255.0f;
 }
 
+// A constant from the scene pipeline replaces a uniform array. Match
+// the array shader input's multiply exactly, not the other API's divide.
+void CTR_SetSceneConstantColor(COLOR col)
+{
+  ctr_DisableColorArray();
+  const GFXColor c(col);
+  const FLOAT scale=1.0f/255.0f;
+  CTR_afConstColor[0]=c.ub.r*scale;
+  CTR_afConstColor[1]=c.ub.g*scale;
+  CTR_afConstColor[2]=c.ub.b*scale;
+  CTR_afConstColor[3]=c.ub.a*scale;
+}
+
 static void ctr_Finish(void)
 {
   // glFinish waits for the GPU; citro3d's frame sync is the equivalent
@@ -643,6 +686,98 @@ static UBYTE *CTR_pubStage = NULL;
 static size_t CTR_slStageSize = 0;
 static size_t CTR_slStageOff = 0;
 static BOOL   CTR_bStageWarned = FALSE;
+#include <Engine/Base/ErrorReporting.h>
+#include <stdint.h>
+// Bounds for contiguous staging cache maintenance.
+struct StageFlushRange4 {
+  uintptr_t first=0, last=0;
+  bool Add(uintptr_t origin, uintptr_t size, uintptr_t lo, uintptr_t hi,
+           uintptr_t budget) {
+    if (!origin || lo<origin || hi<=lo || hi-origin>size) return false;
+    if ((last && lo<last) || hi-(first ? first : lo)>budget) return false;
+    if (!first) first=lo;
+    last=hi;
+    return true;
+  }
+  bool Pending() const { return last!=0; }
+  uintptr_t Size() const { return last-first; }
+  void Clear() { first=last=0; }
+};
+
+// Flush CPU staging writes before Citro3D hands each command list
+// to GX. The frame/rewind fences still own ring lifetime. The
+// batching cap is one MiB, within the preallocated staging ring.
+static bool stageBatch=true, stageModeKnown=false, stageCoherencyFailed=false;
+static StageFlushRange4 stagePending;
+static void *stageOwner=nullptr;
+static unsigned stageDraws=0, stageFlushes=0, stageBatched=0;
+static unsigned stageResets=0, stageFallback=0;
+static u64 stageBytes=0;
+
+static void CTR_StageCoherencyError(const char *reason, Result r)
+{
+  // Do not recurse through shutdown on an uncleareable range, or
+  // let a returned FatalError dispatch stale vertex/index data.
+  stageCoherencyFailed=true;
+  stagePending.Clear();
+  FatalError("Stage cache maintenance failed (%s): %08x",reason,(unsigned)r);
+}
+
+static void CTR_StageFlush(u32 lo,u32 hi)
+{
+  if (hi<=lo || stageCoherencyFailed) return;
+  Result r=svcFlushProcessDataCache(CUR_PROCESS_HANDLE,lo,hi-lo);
+  if (R_FAILED(r)) {
+    ++stageFallback;
+    r=GSPGPU_FlushDataCache((void*)lo,hi-lo);
+    if (R_FAILED(r)) { CTR_StageCoherencyError("cache flush",r); return; }
+  }
+  ++stageFlushes;
+  stageBytes+=hi-lo;
+}
+
+static void CTR_StageFlushPending()
+{
+  if (!stagePending.Pending()) return;
+  const u32 lo=(u32)stagePending.first,hi=(u32)stagePending.last;
+  stagePending.Clear();
+  CTR_StageFlush(lo,hi);
+  ++stageBatched;
+}
+
+extern "C" Result __real_GX_ProcessCommandList(u32*,u32,u8);
+extern "C" Result __wrap_GX_ProcessCommandList(u32* cmd,u32 size,u8 flags)
+{
+  if (stagePending.Pending()) {
+    if (stageOwner!=getThreadLocalStorage()) {
+      CTR_StageCoherencyError("foreign command-list owner",0);
+      return -1;
+    }
+    CTR_StageFlushPending();
+  }
+  if (stageCoherencyFailed) return -1;
+  return __real_GX_ProcessCommandList(cmd,size,flags);
+}
+
+static void CTR_StageQueue(u32 lo,u32 hi)
+{
+  constexpr uintptr_t budget=1024*1024;
+  if (stageCoherencyFailed) return;
+  void *const owner=getThreadLocalStorage();
+  if (stageOwner!=owner) {
+    if (stagePending.Pending()) {
+      CTR_StageCoherencyError("foreign staging writer",0);
+      return;
+    }
+    stageOwner=owner;
+  }
+  if (stagePending.Add((uintptr_t)CTR_pubStage,CTR_slStageSize,lo,hi,budget)) return;
+  // Preserve the legacy immediate path for exceptional layouts.
+  CTR_StageFlushPending();
+  if (!stagePending.Add((uintptr_t)CTR_pubStage,CTR_slStageSize,lo,hi,budget))
+    CTR_StageFlush(lo,hi);
+}
+
 // patch 17: rewind telemetry state (the note function is defined
 // after CTR_StageAlloc)
 static INDEX  CTR_ctStageRewinds = 0;
@@ -838,9 +973,25 @@ static BOOL CTR_BigRingMarkerPresent(void)
   return CTR_bBigRingArmed;
 }
 
+// Only valid inside this command stream between known foreign state writes.
+// Keep textures out: a live texture's sampler/lifetime can change on the spot.
+static u32 CTR_uEffectKey = ~0U;
+static unsigned CTR_uTevMode = ~0U;
+
+void CTR_InvalidateDrawState(void)
+{
+  CTR_uEffectKey = ~0U;
+  CTR_uTevMode = ~0U;
+}
+
 static void CTR_DrawVolumeFrameEnd(void);
 void CTR_ResetStaging(void)
 {
+  if (stagePending.Pending()) {
+    ++stageResets;
+    CTR_StageFlushPending();
+  }
+  CTR_InvalidateDrawState(); // each successful citro3d frame begin/reopen
   CTR_DrawVolumeFrameEnd();   // SAM3DS B45: per-frame volume receipt
   CTR_slStageOff = 0;
 }
@@ -943,6 +1094,17 @@ static void CTR_StageEnsure( size_t slBytes)
  * ring and of the linear heap as a receipt. */
 void CTR_StagePrealloc(void)
 {
+  if (!stageModeKnown) {
+    stageModeKnown=true;
+    extern int _sam3ds_iSecondEncounter;
+    const char *path=_sam3ds_iSecondEncounter
+      ? "sdmc:/sam3ds-tse/eagerstage.txt" : "sdmc:/sam3ds/eagerstage.txt";
+    if (FILE *disable=fopen(path,"rb")) {
+      fclose(disable);
+      stageBatch=false;
+    }
+    CPrintF("SAM3DS B51 STAGECOHERENCE batched=%u\n",(unsigned)stageBatch);
+  }
   (void)CTR_StageAlloc( 16);
   CTR_slStageOff = 0;
   extern u32 __ctru_linear_heap, __ctru_linear_heap_size;
@@ -1021,14 +1183,17 @@ struct CTRTexObj {
   BOOL    bTkFirstCounted;
   // SAM3DS B36 (patch 43, M5): the first-bind backstop's state.
   // bFirstUploadDone: a full-chain upload has completed.
-  // bChainTruncated: the live allocation currently holds only
-  // level 0 because the backstop deferred the rest of the
-  // chain to the next frame (see CTR_ProcessDeferredUploads).
-  BOOL    bFirstUploadDone;
-  BOOL    bChainTruncated;
+
 };
 #define CTR_MAXTEXTURES 8192 /* SAM3DS B39 root fix: was 1024; live population ~1156+ (file textures + per-polygon shadow maps + probes) exhausted it in-game, so late-generated HUD/shadow objects failed ctr_GenerateTexture, stayed handle 0, and drew untextured. CTRTexObj is ~100 B, so 8192 slots cost ~0.8 MB BSS against the 178 MB mode. */
 static CTRTexObj  CTR_aTex[CTR_MAXTEXTURES];
+// Positive hints only. The record's live name is checked on every hit,
+// so deletion, slot reuse, mode changes and collisions cannot alias it.
+static const unsigned CTR_ctTexHints = 16384;
+static u16 CTR_aiTexHintSlot[CTR_ctTexHints];
+static_assert(CTR_MAXTEXTURES<65535, "hint uses 1-based 16-bit indices");
+
+static INDEX CTR_iFirstPossibleFree = 0;
 static ULONG      CTR_ulNextTexName = 1;
 static CTRTexObj *CTR_apBoundTex[GFX_MAXTEXUNITS] = { NULL, NULL, NULL, NULL };
 
@@ -1048,6 +1213,7 @@ static INDEX CTR_ctDeepChk = 0;         // DEEPCHK captures so far (cap 48)
  * the DEEPCHK first-bind site (first bind with iLevels >= 3
  * after game-on); the probe runs once at the next EndFrame. */
 static BOOL CTR_bSamplerChkArmed = FALSE;
+static BOOL CTR_VisChkMarkerPresent(void);
 static BOOL CTR_bSamplerChkRan = FALSE;
 
 static void CTR_ApplyTexArmIfChanged(void)
@@ -1251,33 +1417,34 @@ static void CTR_EmitState(void)
   GPU_CULLMODE eCull = GPU_CULL_NONE;
   if( GFX_eCullFace==GFX_FRONT)     eCull = GFX_bFrontFace ? GPU_CULL_FRONT_CCW : GPU_CULL_BACK_CCW;
   else if( GFX_eCullFace==GFX_BACK) eCull = GFX_bFrontFace ? GPU_CULL_BACK_CCW  : GPU_CULL_FRONT_CCW;
-  C3D_CullFace( eCull);
-
-  // depth test + the shared write-mask word (colour mask + depth write)
+  // Depth test and the shared color/depth write mask.
   ULONG ulMask = 0;
   if( (_ulCurrentColorMask&CT_RMASK)==CT_RMASK) ulMask |= GPU_WRITE_RED;
   if( (_ulCurrentColorMask&CT_GMASK)==CT_GMASK) ulMask |= GPU_WRITE_GREEN;
   if( (_ulCurrentColorMask&CT_BMASK)==CT_BMASK) ulMask |= GPU_WRITE_BLUE;
   if( (_ulCurrentColorMask&CT_AMASK)==CT_AMASK) ulMask |= GPU_WRITE_ALPHA;
-  if( GFX_bDepthTest && GFX_bDepthWrite) ulMask |= GPU_WRITE_DEPTH;
-  C3D_DepthTest( GFX_bDepthTest!=FALSE, CTR_DepthFuncFlipped( GFX_eDepthFunc), (GPU_WRITEMASK)ulMask);
-
-  // alpha test: the engine's fixed default is GEQUAL 0.5 (InitContext_OGL)
-  if( GFX_bAlphaTest) C3D_AlphaTest( true, GPU_GEQUAL, 128);
-  else C3D_AlphaTest( false, GPU_ALWAYS, 0);
-
-  // blending (same factors for colour and alpha, like glBlendFunc)
-  if( GFX_bBlending) {
-    const GPU_BLENDFACTOR eSrc = CTR_BlendFactor( GFX_eBlendSrc);
-    const GPU_BLENDFACTOR eDst = CTR_BlendFactor( GFX_eBlendDst);
-    C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD, eSrc, eDst, eSrc, eDst);
-  } else {
-    C3D_AlphaBlend( GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+  const bool bDepth = GFX_bDepthTest!=FALSE;
+  const bool bAlpha = GFX_bAlphaTest!=FALSE;
+  if( bDepth && GFX_bDepthWrite) ulMask |= GPU_WRITE_DEPTH;
+  const GPU_TESTFUNC eDepth=CTR_DepthFuncFlipped(GFX_eDepthFunc);
+  const GPU_BLENDFACTOR eSrc=GFX_bBlending ? CTR_BlendFactor(GFX_eBlendSrc) : GPU_ONE;
+  const GPU_BLENDFACTOR eDst=GFX_bBlending ? CTR_BlendFactor(GFX_eBlendDst) : GPU_ZERO;
+  // Key the full requested state. Any effect setter dirties the SDK's same
+  // effect block. Updating all four on a key change keeps setter order intact.
+  static_assert(GPU_CULL_BACK_CCW<=3 && GPU_GEQUAL<=7 && GPU_WRITE_ALL<=31
+                && GPU_SRC_ALPHA_SATURATE<=15,"effect cache key layout");
+  const u32 uEffectKey=(u32)eCull | ((u32)eDepth<<2) | ((u32)bDepth<<5)
+    | ((u32)ulMask<<6) | ((u32)bAlpha<<11) | ((u32)eSrc<<12) | ((u32)eDst<<16);
+  if (uEffectKey!=CTR_uEffectKey) {
+    C3D_CullFace(eCull);
+    C3D_DepthTest(bDepth,eDepth,(GPU_WRITEMASK)ulMask);
+    // Engine's fixed GEQUAL 0.5 alpha threshold.
+    C3D_AlphaTest(bAlpha,bAlpha?GPU_GEQUAL:GPU_ALWAYS,bAlpha?128:0);
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,eSrc,eDst,eSrc,eDst);
+    CTR_uEffectKey=uEffectKey;
   }
 
-  // TEV stage 0: texture0 x primary colour (modulate), or colour alone
-  C3D_TexEnv env;
-  C3D_TexEnvInit( &env);
+  // TEV stage 0: texture0 x primary colour (modulate), or colour alone.
   CTRTexObj *ptx = CTR_apBoundTex[0];
   const BOOL bTextured = GFX_abTexture[0] && ptx!=NULL && ptx->bAllocated;
   /* SAM3DS B39 EMITSNAP: record the state this emit actually
@@ -1316,20 +1483,29 @@ static void CTR_EmitState(void)
     // run's single readback.
     if( !CTR_bSamplerChkRan && !CTR_bSamplerChkArmed
         && ptx->iLevels>=3
-        && (CTR_bWorldClipArmed || CTR_SamplerChkMenuWindow())) {
+        && (CTR_bWorldClipArmed || CTR_SamplerChkMenuWindow())
+        && CTR_VisChkMarkerPresent()) {
       CTR_bSamplerChkArmed = TRUE;
     }
     // SAM3DS B38 diagnostic VISCHK: capture the first big world
     // texture bound after game-on (the probe strip's row C).
     CTR_VisChkNoteWorldBind( ptx);
-    C3D_TexEnvSrc( &env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
-    C3D_TexEnvFunc( &env, C3D_Both, GPU_MODULATE);
-    if( GFX_iTexModulation[0]==2) C3D_TexEnvScale( &env, C3D_RGB, GPU_TEVSCALE_2);
-  } else {
-    C3D_TexEnvSrc( &env, C3D_Both, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
-    C3D_TexEnvFunc( &env, C3D_Both, GPU_REPLACE);
   }
-  C3D_SetTexEnv( 0, &env);
+  const unsigned uTevMode=!bTextured?0:(GFX_iTexModulation[0]==2?2:1);
+  if (uTevMode!=CTR_uTevMode) {
+    C3D_TexEnv env;
+    C3D_TexEnvInit(&env);
+    if (uTevMode==0) {
+      C3D_TexEnvSrc(&env,C3D_Both,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);
+      C3D_TexEnvFunc(&env,C3D_Both,GPU_REPLACE);
+    } else {
+      C3D_TexEnvSrc(&env,C3D_Both,GPU_TEXTURE0,GPU_PRIMARY_COLOR,GPU_PRIMARY_COLOR);
+      C3D_TexEnvFunc(&env,C3D_Both,GPU_MODULATE);
+      if (uTevMode==2) C3D_TexEnvScale(&env,C3D_RGB,GPU_TEVSCALE_2);
+    }
+    C3D_SetTexEnv(0,&env);
+    CTR_uTevMode=uTevMode;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1380,8 +1556,110 @@ static void CTR_DrawVolumeFrameEnd(void)
     }
   }
   CTR_iDrawFrameNo++;
+  if (CTR_iDrawFrameNo%300==0) {
+    CPrintF("SAM3DS B51 STAGECOHERENCE frame=%d mode=%u draws=%u flush=%u batched=%u bytes=%llu reset=%u fallback=%u\n",
+      (int)CTR_iDrawFrameNo,(unsigned)stageBatch,stageDraws,stageFlushes,stageBatched,
+      (unsigned long long)stageBytes,stageResets,stageFallback);
+    stageDraws=stageFlushes=stageBatched=stageResets=stageFallback=0;
+    stageBytes=0;
+  }
   CTR_ctFrameDraws = 0; CTR_ctFrameVtxAll = 0; CTR_ctFrameVtxStaged = 0; CTR_ctFrameIdx = 0;
   CTR_ctFrameBigVtx = 0; CTR_ctFrameBigIdx = 0; CTR_ctFrameBigAll = 0; CTR_ulFrameBigTex = 0;
+}
+
+/* A binary32 value is strictly within (-1e7f, 1e7f) iff the magnitude
+ * bits are below 0x4b189680. For a 31-bit magnitude the high bit of
+ * (magnitude - limit) is therefore 1 iff valid. Both signs of zero,
+ * the exact boundary, infinity and every NaN keep B45's verdict.
+ * memcpy gives an alias-safe bit cast that devkitARM inlines.
+ */
+static inline u32 CTR_CoordLimitDelta(FLOAT f)
+{
+  static_assert(sizeof(FLOAT)==sizeof(u32) && std::numeric_limits<FLOAT>::is_iec559,
+                "CTR vertex validation requires IEEE binary32");
+  u32 bits;
+  memcpy(&bits, &f, sizeof(bits));
+  return (bits & 0x7fffffffU) - 0x4b189680U;
+}
+
+// Legacy engine structs are packed even when their arrays are word-aligned.
+static inline FLOAT CTR_StageReadAligned(const void *p, unsigned offset)
+{
+  const UBYTE *bytes=(const UBYTE*)__builtin_assume_aligned(p,4);
+  FLOAT f;
+  memcpy(&f,bytes+offset,sizeof(f));
+  return f;
+}
+static inline bool CTR_CanStageAligned(void)
+{
+  static_assert(sizeof(GFXVertex4)%4==0 && offsetof(GFXVertex4,x)==0
+    && offsetof(GFXVertex4,y)==4 && offsetof(GFXVertex4,z)==8, "packed xyz layout");
+  static_assert(sizeof(GFXTexCoord)==8 && sizeof(GFXTexCoord4)==16
+    && offsetof(GFXTexCoord4,s)==0 && offsetof(GFXTexCoord4,t)==4
+    && offsetof(GFXTexCoord4,r)==8 && offsetof(GFXTexCoord4,q)==12, "packed UV layouts");
+  const u32 uTex=CTR_bTexArrSet[0] ? (u32)CTR_aptexArray[0] : 0;
+  return (((u32)CTR_pvtxArray | uTex)&3)==0;
+}
+struct CTRColorLookup {
+  FLOAT f[256]{};
+  constexpr CTRColorLookup() {
+    for (unsigned i=0;i<256;i++) f[i]=(FLOAT)i*(1.0f/255.0f);
+  }
+};
+static constexpr CTRColorLookup CTR_colorLookup;
+static inline BOOL CTR_ColorRoundNearest(void)
+{
+  u32 uFpscr;
+  __asm__ __volatile__("vmrs %0,fpscr" : "=r"(uFpscr));
+  return (uFpscr&(3u<<22))==0;
+}
+template <bool bAligned>
+static __attribute__((noinline)) bool CTR_StageVertices(CTRVtx *pvStage, INDEX iMin, INDEX ctVtx)
+{
+  const GFXTexCoord  *ptex2 = CTR_bTexArrSet[0] ? CTR_aptexArray[0] : NULL;
+  const GFXTexCoord4 *ptex4 = (const GFXTexCoord4*)ptex2;
+  const BOOL bTex4 = CTR_abTex4[0];
+  const BOOL bColArr = GFX_bColorArray && CTR_pcolArray!=NULL;
+  const BOOL bUseColorLookup=bColArr && CTR_ColorRoundNearest();
+  u32 uPosMask = 0x80000000U;
+  for( INDEX iS=0; iS<ctVtx; iS++) {
+    const INDEX i = iMin + iS;   // B45: source index (staged slot iS)
+    CTRVtx &dv = pvStage[iS];
+    const void *pv = &CTR_pvtxArray[i];
+    const FLOAT fX=bAligned ? CTR_StageReadAligned(pv,0) : CTR_pvtxArray[i].x;
+    const FLOAT fY=bAligned ? CTR_StageReadAligned(pv,4) : CTR_pvtxArray[i].y;
+    const FLOAT fZ=bAligned ? CTR_StageReadAligned(pv,8) : CTR_pvtxArray[i].z;
+    dv.x = fX; dv.y = fY; dv.z = fZ;
+    // AND accumulates one pass/fail bit without a branch per coordinate.
+    uPosMask &= CTR_CoordLimitDelta(fX) & CTR_CoordLimitDelta(fY) & CTR_CoordLimitDelta(fZ);
+    if( ptex2!=NULL && bAligned) {
+      const void *pt = bTex4 ? (const void*)&ptex4[i] : (const void*)&ptex2[i];
+      dv.s = CTR_StageReadAligned(pt,0); dv.t = CTR_StageReadAligned(pt,4);
+      if( bTex4) { dv.r = CTR_StageReadAligned(pt,8); dv.q = CTR_StageReadAligned(pt,12); }
+      else       { dv.r = 0.0f; dv.q = 1.0f; }
+    } else if( ptex2!=NULL) {
+      if( bTex4) { dv.s = ptex4[i].s; dv.t = ptex4[i].t; dv.r = ptex4[i].r; dv.q = ptex4[i].q; }
+      else       { dv.s = ptex2[i].uv.u; dv.t = ptex2[i].uv.v; dv.r = 0.0f; dv.q = 1.0f; }
+    } else { dv.s = 0.0f; dv.t = 0.0f; dv.r = 0.0f; dv.q = 1.0f; }
+    if( bColArr) {
+      const GFXColor &sc = CTR_pcolArray[i];
+      /* SAM3DS B36 (patch 43, F1): multiplies by 1/255, not
+       * divides -- four float divides per vertex was the walk
+       * research's cheapest named waste (this loop is the
+       * per-vertex staging every brush polygon pays). */
+      if (bUseColorLookup) {
+        dv.cr=CTR_colorLookup.f[sc.ub.r]; dv.cg=CTR_colorLookup.f[sc.ub.g];
+        dv.cb=CTR_colorLookup.f[sc.ub.b]; dv.ca=CTR_colorLookup.f[sc.ub.a];
+      } else {
+        dv.cr=sc.ub.r*(1.0f/255.0f); dv.cg=sc.ub.g*(1.0f/255.0f);
+        dv.cb=sc.ub.b*(1.0f/255.0f); dv.ca=sc.ub.a*(1.0f/255.0f);
+      }
+    } else {
+      dv.cr = CTR_afConstColor[0]; dv.cg = CTR_afConstColor[1];
+      dv.cb = CTR_afConstColor[2]; dv.ca = CTR_afConstColor[3];
+    }
+  }
+  return uPosMask==0;
 }
 
 static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
@@ -1446,35 +1724,9 @@ static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
   // stage vertices (expanded to the shader's interleaved layout)
   CTRVtx *pvStage = (CTRVtx*)CTR_StageAlloc( sizeof(CTRVtx) * ctVtx);
   if( pvStage==NULL) return;
-  const GFXTexCoord  *ptex2 = CTR_bTexArrSet[0] ? CTR_aptexArray[0] : NULL;
-  const GFXTexCoord4 *ptex4 = (const GFXTexCoord4*)ptex2;
-  const BOOL bTex4 = CTR_abTex4[0];
-  const BOOL bColArr = GFX_bColorArray && CTR_pcolArray!=NULL;
-  BOOL bBadPos = FALSE;
-  for( INDEX iS=0; iS<ctVtx; iS++) {
-    const INDEX i = iMin + iS;   // B45: source index (staged slot iS)
-    CTRVtx &dv = pvStage[iS];
-    const GFXVertex4 &sv = CTR_pvtxArray[i];
-    dv.x = sv.x; dv.y = sv.y; dv.z = sv.z;
-    // B45: NaN fails every compare; |coord| > 1e7 m is no level.
-    if( !(sv.x>-1e7f && sv.x<1e7f && sv.y>-1e7f && sv.y<1e7f && sv.z>-1e7f && sv.z<1e7f)) bBadPos = TRUE;
-    if( ptex2!=NULL) {
-      if( bTex4) { dv.s = ptex4[i].s; dv.t = ptex4[i].t; dv.r = ptex4[i].r; dv.q = ptex4[i].q; }
-      else       { dv.s = ptex2[i].uv.u; dv.t = ptex2[i].uv.v; dv.r = 0.0f; dv.q = 1.0f; }
-    } else { dv.s = 0.0f; dv.t = 0.0f; dv.r = 0.0f; dv.q = 1.0f; }
-    if( bColArr) {
-      const GFXColor &sc = CTR_pcolArray[i];
-      /* SAM3DS B36 (patch 43, F1): multiplies by 1/255, not
-       * divides -- four float divides per vertex was the walk
-       * research's cheapest named waste (this loop is the
-       * per-vertex staging every brush polygon pays). */
-      dv.cr = sc.ub.r*(1.0f/255.0f); dv.cg = sc.ub.g*(1.0f/255.0f);
-      dv.cb = sc.ub.b*(1.0f/255.0f); dv.ca = sc.ub.a*(1.0f/255.0f);
-    } else {
-      dv.cr = CTR_afConstColor[0]; dv.cg = CTR_afConstColor[1];
-      dv.cb = CTR_afConstColor[2]; dv.ca = CTR_afConstColor[3];
-    }
-  }
+  const bool bAligned=CTR_CanStageAligned();
+  const bool bBadPos=bAligned ? CTR_StageVertices<true>(pvStage,iMin,ctVtx)
+                              : CTR_StageVertices<false>(pvStage,iMin,ctVtx);
   /* SAM3DS B46: the vertex flush moved below the index staging (one
    * flush for both). */
   /* SAM3DS B45 (patch 52, item 2): a vertex at NaN/inf or a
@@ -1522,11 +1774,14 @@ static void ctr_DrawElements( INDEX ctElem, INDEX_T *pidx)
   {
     const u32 uVB = (u32)pvStage, uVE = uVB + (u32)(sizeof(CTRVtx) * ctVtx);
     const u32 uIB = (u32)pidxStage, uIE = uIB + (u32)(sizeof(INDEX_T) * ctIdx);
+    ++stageDraws;
     if( uIB>=uVE && uIB-uVE<64) {
-      svcFlushProcessDataCache( CUR_PROCESS_HANDLE, uVB, uIE-uVB);
+      if (stageBatch) CTR_StageQueue(uVB,uIE);
+      else CTR_StageFlush(uVB,uIE);
     } else {
-      svcFlushProcessDataCache( CUR_PROCESS_HANDLE, uVB, uVE-uVB);
-      svcFlushProcessDataCache( CUR_PROCESS_HANDLE, uIB, uIE-uIB);
+      CTR_StageFlushPending();
+      CTR_StageFlush(uVB,uVE);
+      CTR_StageFlush(uIB,uIE);
     }
   }
 
@@ -1833,11 +2088,45 @@ static void CTR_SwizzleLevel( UBYTE *pubDst, size_t slDst, const UBYTE *pubSrcLi
   }
 }
 
+// Tile directly into newly allocated linear texture storage. Source
+// is unpadded engine RGBA; REV gives the GPU's ABGR byte order. Every
+// tile slot is written exactly once, including edge-clamped NPOT axes.
+static void CTR_TileEngineRGBA( u32 *puDst, const u32 *puSrc,
+                                PIX pixSW, PIX pixSH, PIX pixLW, PIX pixLH)
+{
+  static const unsigned char axMorton[8] = {0,1,4,5,16,17,20,21};
+  static const unsigned char ayMorton[8] = {0,2,8,10,32,34,40,42};
+  for( PIX ty=0; ty<pixLH; ty+=8) {
+    for( PIX tx=0; tx<pixLW; tx+=8, puDst+=64) {
+      for( PIX y=0; y<8; ++y) {
+        const PIX sy = Min( pixSH-1, pixLH-1-ty-y);
+        const u32 *puRow = puSrc + (size_t)sy*pixSW;
+        if( tx+7 < pixSW) {
+          for( PIX x=0; x<8; ++x) {
+            puDst[ayMorton[y]+axMorton[x]] = __builtin_bswap32(puRow[tx+x]);
+          }
+        } else {
+          for( PIX x=0; x<8; ++x) {
+            puDst[ayMorton[y]+axMorton[x]] = __builtin_bswap32(puRow[Min(tx+x,pixSW-1)]);
+          }
+        }
+      }
+    }
+  }
+}
+
 static CTRTexObj *CTR_FindTex( ULONG ulName)
 {
   if( ulName==0) return NULL;
+  const unsigned iHint = ulName & (CTR_ctTexHints-1);
+  const unsigned iSlot1 = CTR_aiTexHintSlot[iHint];
+  if( iSlot1!=0 && CTR_aTex[iSlot1-1].ulName==ulName)
+    return &CTR_aTex[iSlot1-1];
   for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
-    if( CTR_aTex[i].ulName==ulName) return &CTR_aTex[i];
+    if( CTR_aTex[i].ulName==ulName) {
+      CTR_aiTexHintSlot[iHint] = (u16)(i+1);
+      return &CTR_aTex[i];
+    }
   }
   return NULL;
 }
@@ -1856,10 +2145,12 @@ BOOL Sam3DSBackendTextureAllocated( ULONG ulTexObject)
 
 static CTRTexObj *CTR_CreateTexEntry( ULONG ulName)
 {
-  for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
+  for( INDEX i=CTR_iFirstPossibleFree; i<CTR_MAXTEXTURES; i++) {
     if( CTR_aTex[i].ulName==0) {
       memset( &CTR_aTex[i], 0, sizeof(CTRTexObj));
+      CTR_iFirstPossibleFree = i+1;
       CTR_aTex[i].ulName = ulName;
+      CTR_aiTexHintSlot[ulName & (CTR_ctTexHints-1)] = (u16)(i+1);
       return &CTR_aTex[i];
     }
   }
@@ -1934,6 +2225,7 @@ static void CTR_TestQuadDraw( const CTRVtx *pavQuad, BOOL bTextured, CTRTexObj *
   GSPGPU_FlushDataCache( pidxStage, sizeof(INDEX_T) * 6);
 
   // state shared by both quads: set EVERYTHING the draw depends on
+  CTR_InvalidateDrawState();
   C3D_CullFace( GPU_CULL_NONE);
   C3D_DepthTest( false, GPU_ALWAYS,
                  (GPU_WRITEMASK)(GPU_WRITE_RED|GPU_WRITE_GREEN|GPU_WRITE_BLUE|GPU_WRITE_ALPHA));
@@ -2916,6 +3208,7 @@ static void ctr_DeleteTexture( ULONG &ulTexObject)
       if( CTR_apBoundTex[iUnit]==ptx) CTR_apBoundTex[iUnit] = NULL;
     }
     ptx->ulName = 0;
+    CTR_iFirstPossibleFree = Min(CTR_iFirstPossibleFree,(INDEX)(ptx-CTR_aTex));
   }
   // SAM3DS (patch 13, crash-analysis-build6.md): mirror ogl_DeleteTexture,
   // which resets the caller's handle to NONE. The engine RELIES on that
@@ -3432,104 +3725,25 @@ void Sam3DSTexPrepStats( INDEX *piCore, INDEX *piPrepared, INDEX *piBytes,
 }
 #endif // SAM3DS_TEXPREP
 
-/* ------------------------------------------------------------------ */
-/* SAM3DS B36 (patch 43, M5): the per-frame first-bind backstop.       */
-/*                                                                     */
-/* The menu burst's lesson generalised: a frame that first-binds       */
-/* many textures pays all their upload chains inside one frame         */
-/* (the park-shaped frame). In-game (after the world clip arms),       */
-/* the first FULL upload of a texture is budgeted: one texture or      */
-/* 512 KB of chain per frame; overflow uploads level 0 only now        */
-/* (so the bind is never black) and defers the remaining chain         */
-/* to the next frame end (CTR_ProcessDeferredUploads, called           */
-/* from CTR_EndFrame). Menu/frontend uploads are exempt -- M3          */
-/* pre-uploads that population inside the load presentation,           */
-/* where a long frame is the design. If the deferral list ever         */
-/* fills, the upload simply runs in full: the backstop shapes          */
-/* bursts, it never loses a texture.                                   */
-/* ------------------------------------------------------------------ */
-#define CTR_M5_MAXDEFER 64
-#define CTR_M5_FRAME_BYTES (512*1024)
-struct CTRDeferredUpload {
-  CTRTexObj *ptx;
-  ULONG *pulTexture;
-  PIX pixW, pixH;
-  ULONG ulFormat;
-  // SAM3DS B39 HUDAB: FNV-1a over the mip-tail source bytes
-  // (levels 1..ctLevelsFull-1) captured at deferral time; the
-  // completion re-computes it over the same bytes. A mismatch
-  // means the frames changed under the deferral (freed/reused).
-  ULONG ulTailChk;
-  INDEX ctLevelsFull;
-};
-static CTRDeferredUpload CTR_aDeferred[CTR_M5_MAXDEFER];
-static INDEX CTR_ctDeferred = 0;
-static BOOL  CTR_bInDeferredCompletion = FALSE;
-static ULONG CTR_ulM5FrameKey = 0;
-static INDEX CTR_ctM5FirstThisFrame = 0;
-static INDEX CTR_slM5BytesThisFrame = 0;
-static INDEX CTR_ctM5DeferredTotal = 0;
-
-static INDEX CTR_M5ChainBytes( PIX pixPW, PIX pixPH, INDEX ctLevels)
+// Before releasing unused level textures, ensure queued draws have
+// stopped referring to their backing memory.
+// Never force-delete on a timeout; use the engine's original cleanup then.
+BOOL Sam3DSCanTrimLevelTextures(void)
 {
-  INDEX slTotal = 0;
-  for( INDEX l=0; l<ctLevels; l++) {
-    const PIX pixLW = Max( (PIX)8, (PIX)(pixPW >> l));
-    const PIX pixLH = Max( (PIX)8, (PIX)(pixPH >> l));
-    slTotal += (pixLW/8) * (pixLH/8) * 256;
-  }
-  return slTotal;
+  if (!CTR_bC3DInit) return TRUE;
+  if (__C3D_Context.entries == NULL) return FALSE;
+  if (CTR_bInFrame) C3D_FrameSplit(0);
+  return gxCmdQueueWait(&__C3D_Context, 100000000LL);  // 100 ms in ns
 }
 
-void CTR_ProcessDeferredUploads(void)
+ULONG Sam3DSLevelTextureFreeKB(void)
 {
-  if( CTR_ctDeferred<=0) return;
-  // snapshot and clear first: a completion that (somehow)
-  // defers again lands in the fresh list, never in this pass.
-  static CTRDeferredUpload aWork[CTR_M5_MAXDEFER];
-  const INDEX ctWork = CTR_ctDeferred;
-  memcpy( aWork, CTR_aDeferred, sizeof(CTRDeferredUpload)*ctWork);
-  CTR_ctDeferred = 0;
-  CTR_bInDeferredCompletion = TRUE;
-  for( INDEX i=0; i<ctWork; i++) {
-    CTRDeferredUpload &du = aWork[i];
-    if( du.ptx==NULL || du.ptx->ulName==0) continue;
-    // SAM3DS B39 HUDAB: re-checksum the deferred mip tail against
-    // the value captured at deferral. The engine side of the
-    // upload (CTextureData::Upload_t) is free to release
-    // td_pulFrames as soon as the level-0 upload returns, so a
-    // mismatch here convicts the held use-after-free with
-    // evidence; a match acquits it for this population.
-    if( CTR_HudABMarkerPresent() && du.ctLevelsFull>1 && du.pulTexture!=NULL) {
-      const size_t slOff = (size_t)du.pixW * du.pixH * 4;
-      size_t slTail = 0;
-      for( INDEX l=1; l<du.ctLevelsFull; l++) {
-        slTail += (size_t)Max( (PIX)1, (PIX)(du.pixW>>l))
-                * (size_t)Max( (PIX)1, (PIX)(du.pixH>>l)) * 4;
-      }
-      const ULONG ulNow = CTR_Fnv1a32( (const UBYTE*)du.pulTexture + slOff, slTail);
-      static INDEX ctM5UafPrints = 0;
-      if( ctM5UafPrints<64) {
-        ctM5UafPrints++;
-        CPrintF( TRANS("SAM3DS B39 M5UAF tex=%u chk=%08x->%08x match=%d\n"),
-                 (unsigned)du.ptx->ulName, (unsigned)du.ulTailChk,
-                 (unsigned)ulNow, (int)(ulNow==du.ulTailChk));
-      }
-    }
-    // re-bind the texture on unit 0 and run the full upload:
-    // UploadTexture_CTR targets CTR_apBoundTex[unit], and the
-    // deferred entry's object must be the bound one.
-    CTRTexObj *ptxSaved = CTR_apBoundTex[0];
-    CTR_apBoundTex[0] = du.ptx;
-    UploadTexture_CTR( du.pulTexture, du.pixW, du.pixH,
-                       du.ulFormat, FALSE);
-    CTR_apBoundTex[0] = ptxSaved;
-    if( ptxSaved!=NULL && ptxSaved->bAllocated) {
-      C3D_TexBind( 0, &ptxSaved->tex);
-    }
-  }
-  CTR_bInDeferredCompletion = FALSE;
+  return (ULONG)(linearSpaceFree() >> 10);
 }
+
+// Retained as a frame-end hook for Build 51 overlays. Upload calls
+// now consume all source bytes before returning to their owner.
+void CTR_ProcessDeferredUploads(void) {}
 
 void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ulFormat, BOOL bNoDiscard)
 {
@@ -3612,73 +3826,10 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
 
   const BOOL bSingle = (_tpCurrentCTR!=NULL) ? _tpCurrentCTR->tp_bSingleMipmap
                                               : _tpGlobal[GFX_iActiveTexUnit].tp_bSingleMipmap;
-  const INDEX ctLevelsFull = CTR_LevelCount( pixPW, pixPH, bSingle);
-  /* SAM3DS B36 (patch 43, M5): the backstop decision. Only a
-   * FIRST full upload, in-game, outside a deferred completion,
-   * can be truncated; the frame budget is one texture or
-   * 512 KB of chain, whichever the frame reaches first. */
-  INDEX ctLevels = ctLevelsFull;
-  BOOL bM5Truncate = FALSE;
-  if( !CTR_bInDeferredCompletion && CTR_bWorldClipArmed
-      && ptx!=NULL && !ptx->bFirstUploadDone && ctLevelsFull>1) {
-    const ULONG ulFrameKey = C3D_FrameCounter( 0);
-    if( ulFrameKey != CTR_ulM5FrameKey) {
-      CTR_ulM5FrameKey = ulFrameKey;
-      CTR_ctM5FirstThisFrame = 0;
-      CTR_slM5BytesThisFrame = 0;
-    }
-    const INDEX slChain = CTR_M5ChainBytes( pixPW, pixPH, ctLevelsFull);
-    if( CTR_ctM5FirstThisFrame>=1
-        || CTR_slM5BytesThisFrame + slChain > CTR_M5_FRAME_BYTES) {
-      if( CTR_ctDeferred < CTR_M5_MAXDEFER) {
-        CTRDeferredUpload &du = CTR_aDeferred[CTR_ctDeferred++];
-        du.ptx = ptx;
-        du.pulTexture = pulTexture;
-        du.pixW = pixWidth; du.pixH = pixHeight;
-        du.ulFormat = ulFormat;
-        // SAM3DS B39 HUDAB: checksum the mip-tail source bytes
-        // NOW, while the frames are certainly live; the
-        // completion compares (see CTR_ProcessDeferredUploads).
-        du.ulTailChk = 0;
-        du.ctLevelsFull = ctLevelsFull;
-        if( CTR_HudABMarkerPresent()) {
-          const size_t slOff = (size_t)pixWidth * pixHeight * 4;
-          size_t slTail = 0;
-          for( INDEX l=1; l<ctLevelsFull; l++) {
-            slTail += (size_t)Max( (PIX)1, (PIX)(pixWidth>>l))
-                    * (size_t)Max( (PIX)1, (PIX)(pixHeight>>l)) * 4;
-          }
-          du.ulTailChk = CTR_Fnv1a32( (const UBYTE*)pulTexture + slOff, slTail);
-        }
-        bM5Truncate = TRUE;
-        ctLevels = 1;
-        CTR_ctM5DeferredTotal++;
-        if( CTR_ctM5DeferredTotal<=16) {
-          CPrintF( TRANS("SAM3DS B36 M5 defer chain tex=%u %dx%d levels=%d->1 (frame budget)\n"),
-                   (unsigned)ptx->ulName, (int)pixWidth, (int)pixHeight,
-                   (int)ctLevelsFull);
-        }
-      }
-    }
-    if( !bM5Truncate) {
-      CTR_ctM5FirstThisFrame++;
-      CTR_slM5BytesThisFrame += slChain;
-    }
-  }
-
-  // SAM3DS B39 HUDAB: census in-game uploads of small textures
-  // (the HUD population): full chain vs this-call levels, and
-  // whether the M5 backstop truncated this one.
-  if( CTR_HudABMarkerPresent() && CTR_bWorldClipArmed && ptx!=NULL
-      && pixWidth<=256 && pixHeight<=256) {
-    static INDEX ctHudUpPrints = 0;
-    if( ctHudUpPrints<96) {
-      ctHudUpPrints++;
-      CPrintF( TRANS("SAM3DS B39 HUDUP name=%u dims=%dx%d lvfull=%d lvnow=%d trunc=%d\n"),
-               (unsigned)ptx->ulName, (int)pixWidth, (int)pixHeight,
-               (int)ctLevelsFull, (int)ctLevels, (int)bM5Truncate);
-    }
-  }
+  // M5 used to rebuild the whole allocation at this frame's end,
+  // reading a source buffer already releasable by the texture owner.
+  // With the fused uploader, copy the exact desired chain once.
+  const INDEX ctLevels = CTR_LevelCount( pixPW, pixPH, bSingle);
 
   // (re)allocate the C3D texture if shape changed
   if( ptx->bAllocated && (ptx->pixAllocW!=pixPW || ptx->pixAllocH!=pixPH || ptx->iLevels!=ctLevels)) {
@@ -3702,7 +3853,8 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     C3D_TexDelete( &ptx->tex);
     ptx->bAllocated = FALSE;
   }
-  if( !ptx->bAllocated) {
+  const BOOL bNewTexture = !ptx->bAllocated;
+  if( bNewTexture) {
     C3D_TexInitParams prm = { (u16)pixPW, (u16)pixPH, (u8)(ctLevels-1), GPU_RGBA8, GPU_TEX_2D, false };
     if( !C3D_TexInitWithParams( &ptx->tex, NULL, prm)) {
       CPrintF( TRANS("SAM3DS CTR: C3D_TexInit %dx%d x%d levels failed\n"), pixPW, pixPH, ctLevels);
@@ -3777,6 +3929,9 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     if( !bPrepClaimed) CTR_ctPrepInline++;
   }
 
+  // Small mip levels can use stack scratch: TexLoadImage copies the
+  // bytes synchronously into linear memory before this scope returns.
+  alignas(16) UBYTE aubSmallStage[4096+64];
   for( INDEX iLevel=0; iLevel<ctLevels; iLevel++) {
     const PIX pixSW = Max( (PIX)1, (PIX)(pixWidth  >> iLevel));   // source dims
     const PIX pixSH = Max( (PIX)1, (PIX)(pixHeight >> iLevel));
@@ -3798,9 +3953,18 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     BOOL bStageBorrowed = bPrepClaimed
       && prepClaim.apubStage[iLevel]!=NULL
       && prepClaim.aslStage[iLevel]==(size_t)(pixLW/8) * (pixLH/8) * 64 * 4;
+    const size_t slLevel = C3D_TexCalcLevelSize( ptx->tex.size, iLevel);
+    const size_t slExpect = (size_t)(pixLW/8) * (pixLH/8) * 64 * 4;
+    // Newly owned linear storage only; the unchanged fallback handles
+    // prepared buffers, existing textures and unusual layout sizes.
+    const BOOL bFused = !bPrepClaimed && slLevel==slExpect;
+    UBYTE *pubDirect = (bNewTexture && bFused)
+      ? (UBYTE*)C3D_Tex2DGetImagePtr( &ptx->tex, iLevel, NULL) : NULL;
     UBYTE *pubLin = NULL;
     BOOL bLinBorrowed = FALSE;
-    if( bPrepClaimed && iLevel==0 && prepClaim.pubLin0!=NULL) {
+    if( bFused) {
+      // No padded intermediate buffer is needed for the fused write.
+    } else if( bPrepClaimed && iLevel==0 && prepClaim.pubLin0!=NULL) {
       pubLin = prepClaim.pubLin0;
       bLinBorrowed = TRUE;
     } else if( bStageBorrowed) {
@@ -3818,7 +3982,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
                 (unsigned)ptx->ulName, (int)pixLW, (int)pixLH, (int)iLevel);
       Sam3DSTexTag( pubLin, (SLONG)((size_t)pixLW * pixLH * 4), strTexLabel);
     }
-    if( pubLin==NULL && !bStageBorrowed) {
+    if( pubLin==NULL && !bStageBorrowed && !bFused) {
       // patch 10/F1: never fail silently (was a bare return)
       CPrintF( TRANS("SAM3DS CTR: upload linear malloc failed %dx%d level %d\n"),
                (int)pixLW, (int)pixLH, (int)iLevel);
@@ -3846,10 +4010,15 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     // readback from tex 1 to every texture, per the texture-verdict
     // spec section 4. Two texel reads per upload; no rendering change.
     if( iLevel==0) {
-      const UBYTE *pub00 = pubLin;
-      const UBYTE *pubCC = pubLin + ((size_t)(pixLH/2)*pixLW + (pixLW/2))*4;
-      ptx->ubSrc00[0] = pub00[3]; ptx->ubSrc00[1] = pub00[2]; ptx->ubSrc00[2] = pub00[1];
-      ptx->ubSrcCC[0] = pubCC[3]; ptx->ubSrcCC[1] = pubCC[2]; ptx->ubSrcCC[2] = pubCC[1];
+      const UBYTE *pub00 = pubLin ? pubLin : (const UBYTE*)pulLevel;
+      const UBYTE *pubCC = pubLin
+        ? pubLin + ((size_t)(pixLH/2)*pixLW + pixLW/2)*4
+        : (const UBYTE*)(pulLevel + (size_t)Min(pixLH/2,pixSH-1)*pixSW
+                                           + Min(pixLW/2,pixSW-1));
+      ptx->ubSrc00[0] = pub00[pubLin?3:0]; ptx->ubSrc00[1] = pub00[pubLin?2:1];
+      ptx->ubSrc00[2] = pub00[pubLin?1:2];
+      ptx->ubSrcCC[0] = pubCC[pubLin?3:0]; ptx->ubSrcCC[1] = pubCC[pubLin?2:1];
+      ptx->ubSrcCC[2] = pubCC[pubLin?1:2];
       ptx->bHasSrcTexels = TRUE;
       // Build 19 (investigation section 4, seam 3): extend the
       // stored capture with the FNV-1a checksum over the SOURCE
@@ -3894,13 +4063,11 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
         }
       }
     }
-    // swizzle + upload via citro3d (never write texture memory directly)
-    const size_t slLevel = C3D_TexCalcLevelSize( ptx->tex.size, iLevel);
+    // Check the citro3d layout before either tiled write path.
     // patch 10/F1: cross-check citro3d's level size against the tiled
     // size implied by our staging dims (pixLW/pixLH). On mismatch, log
     // the numbers, keep level 0, and skip the rest of the chain -- a
     // size disagreement here is how a swizzle stomp would be born.
-    const size_t slExpect = (size_t)(pixLW/8) * (pixLH/8) * 64 * 4;
     if( slLevel != slExpect) {
       CPrintF( TRANS("SAM3DS CTR: level size mismatch %dx%d level %d: citro3d %d vs staging %d -- level 0 only\n"),
                (int)pixLW, (int)pixLH, (int)iLevel, (int)slLevel, (int)slExpect);
@@ -3936,17 +4103,26 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     // both); the canary check below verifies it exactly as it
     // verifies an inline buffer.
     UBYTE *pubStage = NULL;
-    if( bStageBorrowed && slLevel==prepClaim.aslStage[iLevel]) {
+    BOOL bStageHeap = FALSE;
+    if( pubDirect!=NULL) {
+      pubStage = pubDirect;
+      CTR_TileEngineRGBA( (u32*)pubDirect, (const u32*)pulLevel,
+                          pixSW, pixSH, pixLW, pixLH);
+    } else if( bStageBorrowed && slLevel==prepClaim.aslStage[iLevel]) {
       pubStage = prepClaim.apubStage[iLevel];
     } else {
       bStageBorrowed = FALSE;   // citro3d size disagrees: inline staging
-      pubStage = (UBYTE*)malloc( (slLevel ? slLevel : 1) + 64);
+      if (bFused && slLevel<=4096) pubStage=aubSmallStage;
+      else {
+        pubStage = (UBYTE*)malloc( (slLevel ? slLevel : 1) + 64);
+        bStageHeap = TRUE;
+      }
     }
     // SAM3DS (patch 21, Build 15): TEXHIT-tag the swizzle staging
     // buffer -- its 8x8 RGBA8 tiles are the exact 256 B records of
     // build16/sprayer-source-audit.md. Tag size excludes the
     // 64-byte canary tail.
-    if( pubStage!=NULL && !bStageBorrowed) {
+    if( bStageHeap && pubStage!=NULL) {
       char strTexLabel[64];
       snprintf( strTexLabel, sizeof(strTexLabel), "stage:tex=%u %dx%d lv%d",
                 (unsigned)ptx->ulName, (int)pixLW, (int)pixLH, (int)iLevel);
@@ -3960,9 +4136,11 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
       if( bPrepClaimed) CTR_PrepFreeItemBuffers( &prepClaim);
       return;
     }
-    if( !bStageBorrowed) {
+    if( pubDirect==NULL && !bStageBorrowed) {
       memset( pubStage + slLevel, 0xA5, 64);
-      CTR_SwizzleLevel( pubStage, slLevel, pubLin, pixLW, pixLH);
+      if (bFused)
+        CTR_TileEngineRGBA((u32*)pubStage,(const u32*)pulLevel,pixSW,pixSH,pixLW,pixLH);
+      else CTR_SwizzleLevel( pubStage, slLevel, pubLin, pixLW, pixLH);
     }
     // patch 17 (ORIENTLOG item 2): when the ORIENT probe texture's
     // level 0 goes through, read the four corner texels back from the
@@ -3976,9 +4154,12 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
       const PIX pixCY[4] = { 0, 0, pixLH-1, pixLH-1 };
       INDEX aiSrc[4][4], aiStg[4][4];
       for( INDEX iC=0; iC<4; iC++) {
-        const UBYTE *pubS = pubLin + ((size_t)pixCY[iC]*pixLW + pixCX[iC])*4;
-        aiSrc[iC][0] = pubS[3]; aiSrc[iC][1] = pubS[2];
-        aiSrc[iC][2] = pubS[1]; aiSrc[iC][3] = pubS[0];
+        const UBYTE *pubS = pubLin
+          ? pubLin + ((size_t)pixCY[iC]*pixLW + pixCX[iC])*4
+          : (const UBYTE*)(pulLevel + (size_t)Min(pixCY[iC],pixSH-1)*pixSW
+                                    + Min(pixCX[iC],pixSW-1));
+        aiSrc[iC][0] = pubS[pubLin?3:0]; aiSrc[iC][1] = pubS[pubLin?2:1];
+        aiSrc[iC][2] = pubS[pubLin?1:2]; aiSrc[iC][3] = pubS[pubLin?0:3];
         const PIX pixTX = pixCX[iC]/8, pixTY = pixCY[iC]/8;
         const size_t slT = ((size_t)pixTY * (pixLW/8) + pixTX) * 256
                          + CTR_MortonIndex( pixCX[iC]%8, pixCY[iC]%8) * 4;
@@ -3999,13 +4180,13 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     }
     if( pubLin!=NULL && !bLinBorrowed) { Sam3DSTexUntag( pubLin); free( pubLin); }
     BOOL bCanaryOK = TRUE;
-    for( INDEX iCanary=0; iCanary<64; iCanary++) {
+    for( INDEX iCanary=0; pubDirect==NULL && iCanary<64; iCanary++) {
       if( pubStage[slLevel+iCanary] != 0xA5) { bCanaryOK = FALSE; break; }
     }
     if( !bCanaryOK) {
       CPrintF( TRANS("SAM3DS CTR: swizzle canary stomped %dx%d level %d -- chain aborted\n"),
                (int)pixLW, (int)pixLH, (int)iLevel);
-      if( !bStageBorrowed) { Sam3DSTexUntag( pubStage); free( pubStage); }
+      if( bStageHeap) { Sam3DSTexUntag( pubStage); free( pubStage); }
       break;   // do not upload from a stomped buffer
     }
     // Build 8 (patch 14, crash-analysis-build7.md): NO budget check
@@ -4019,7 +4200,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     // budget check at this function's entry ("upload") still bounds
     // the frame; the per-level CTR_GxSubmit bookkeeping is kept as
     // conservative accounting for genuinely queue-consuming work.
-    C3D_TexLoadImage( &ptx->tex, pubStage, GPU_TEXFACE_2D, iLevel);
+    if( pubDirect==NULL) C3D_TexLoadImage( &ptx->tex, pubStage, GPU_TEXFACE_2D, iLevel);
     /* SAM3DS B36 (patch 43, M4): NO budget booking here any
      * more. TexLoadImage is a synchronous CPU memcpy into
      * linear memory -- it submits ZERO GX queue entries (the
@@ -4123,7 +4304,7 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
                  (unsigned)ptx->ulSrcChk);
       }
     }
-    if( !bStageBorrowed) { Sam3DSTexUntag( pubStage); free( pubStage); }
+    if( bStageHeap) { Sam3DSTexUntag( pubStage); free( pubStage); }
     // advance to the next engine mip level
     pulLevel += (size_t)pixSW * pixSH;
   }
@@ -4136,23 +4317,8 @@ void UploadTexture_CTR( ULONG *pulTexture, PIX pixWidth, PIX pixHeight, ULONG ul
     bF2UploadSynced = TRUE;
     C3D_FrameSync();
   }
-  // SAM3DS B24 (patch 31): record the natural maxLevel the walk
-  // ended with (post any MIPCLAMP), then honour the A/B arm for
-  // this texture immediately; the registry-wide application at
-  // bind covers textures uploaded before a flip.
-  // SAM3DS B36 (patch 43, M5): a truncated upload's natural level
-  // is the FULL chain's, not the level-0 clamp the walk ended
-  // with; the deferred completion restores it by re-running
-  // this function untruncated.
-  ptx->ubNaturalMaxLevel = bM5Truncate ? (UBYTE)(ctLevelsFull-1)
-                                       : ptx->tex.maxLevel;
-  if( bM5Truncate) {
-    ptx->tex.maxLevel = 0;
-    ptx->bChainTruncated = TRUE;
-  } else if( CTR_bInDeferredCompletion && ptx->bChainTruncated) {
-    ptx->bChainTruncated = FALSE;
-  }
-  if( !bM5Truncate) ptx->bFirstUploadDone = TRUE;
+  // Record the installed chain before the optional sampler clamp.
+  ptx->ubNaturalMaxLevel = ptx->tex.maxLevel;
   // SAM3DS B40 SHDCENS: last-upload stamp (see CTRTexObj).
   ptx->iLastUpLevels = ctLevels;
   ptx->pDataAtUpload = ptx->tex.data;
@@ -4381,12 +4547,14 @@ SLONG GetTextureSize_CTR( ULONG ulTexObject)
  * process exit's job when GSP is starved). */
 void CTR_ShutdownBackendCPUSide(void)
 {
+  CTR_iFirstPossibleFree=0;
   for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
     CTR_aTex[i].ulName = 0;
     CTR_aTex[i].bAllocated = FALSE;
   }
   for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) CTR_apBoundTex[iUnit] = NULL;
   if( CTR_pubStage!=NULL) {
+    CTR_StageFlushPending();
     linearFree( CTR_pubStage);
     CTR_pubStage = NULL;
     CTR_slStageSize = 0;
@@ -4397,6 +4565,7 @@ void CTR_ShutdownBackendCPUSide(void)
 
 void CTR_ShutdownBackend(void)
 {
+  CTR_iFirstPossibleFree=0;
   for( INDEX i=0; i<CTR_MAXTEXTURES; i++) {
     if( CTR_aTex[i].ulName!=0 && CTR_aTex[i].bAllocated) {
       C3D_TexDelete( &CTR_aTex[i].tex);
@@ -4406,6 +4575,7 @@ void CTR_ShutdownBackend(void)
   }
   for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) CTR_apBoundTex[iUnit] = NULL;
   if( CTR_pubStage!=NULL) {
+    CTR_StageFlushPending();
     linearFree( CTR_pubStage);
     CTR_pubStage = NULL;
     CTR_slStageSize = 0;

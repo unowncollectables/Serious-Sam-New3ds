@@ -248,6 +248,9 @@ private:
   INDEX fstrm_iZipLocation; // location in zip-file entry
   UBYTE* fstrm_pubZipBuffer; // buffer for zip-file entry
   SLONG fstrm_slZipSize; // size of the zip-file entry
+#ifdef PLATFORM_3DS
+  INDEX fstrm_iBorrowedZip; // cache reference, -1 for an owned buffer
+#endif
 
   BOOL fstrm_bReadOnly;  // set if file is opened in read-only mode
 
@@ -259,6 +262,7 @@ private:
   // create (member-initialised in the constructor).
   CTFileName fstrm_fnmAtomicTarget;
   BOOL fstrm_bAtomicPending;
+  BOOL fstrm_bSaveFailed;
 #endif
 
 #if defined(PLATFORM_PSVITA) || defined(PLATFORM_3DS)  // SAM3DS B47: buffered saves
@@ -281,6 +285,9 @@ public:
   void Create_t(const CTFileName &fnFileName, enum CTStream::CreateMode cm=CTStream::CM_BINARY); // throw char *
   /* Close an open file. */
   void Close(void);
+#ifdef PLATFORM_3DS
+  BOOL HasSaveFailed(void) const { return fstrm_bSaveFailed; }
+#endif
   /* Get CRC32 of stream */
   ULONG GetStreamCRC32_t(void);
 

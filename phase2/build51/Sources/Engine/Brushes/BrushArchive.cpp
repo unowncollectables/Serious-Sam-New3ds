@@ -267,6 +267,9 @@ void CBrushArchive::ReadPortalSectorLinks_t( CTStream &strm)  // throw char *
   SLONG slChunkSize;
   strm>>slChunkSize;
 
+#ifdef PLATFORM_3DS
+  INDEX ctDuplicateLinks = 0;
+#endif
   // repeat
   FOREVER {
     // read sector index
@@ -290,6 +293,23 @@ void CBrushArchive::ReadPortalSectorLinks_t( CTStream &strm)  // throw char *
       strm>>iPolygon;
       CBrushPolygon *pbpo = ba_apbpo[iPolygon];
       ASSERT(pbpo->bpo_iInWorld==iPolygon);
+#ifdef PLATFORM_3DS
+      // Archived links describe membership, not multiplicity. Preserve
+      // first-seen order and all distinct destinations, but don't let
+      // identical records allocate nodes or repeat the renderer's BSP test.
+      BOOL bAlreadyLinked = FALSE;
+      {FOREACHDSTOFSRC(pbpo->bpo_rsOtherSideSectors,
+                       CBrushSector, bsc_rdOtherSidePortals, pbscLinked)
+        if (pbscLinked == pbsc) {
+          bAlreadyLinked = TRUE;
+          break;
+        }
+      ENDFOR}
+      if (bAlreadyLinked) {
+        ++ctDuplicateLinks;
+        continue;
+      }
+#endif
       // relate the sector to the portal
       AddRelationPair(
         pbpo->bpo_rsOtherSideSectors,
@@ -305,6 +325,12 @@ void CBrushArchive::ReadPortalSectorLinks_t( CTStream &strm)  // throw char *
   // mark that links are ok
   _bPortalSectorLinksPreLoaded = TRUE;
   _pfWorldEditingProfile.StopTimer(CWorldEditingProfile::PTI_READPORTALSECTORLINKS);
+#ifdef PLATFORM_3DS
+  if (ctDuplicateLinks > 0) {
+    CPrintF("SAM3DS PORTALS skipped_duplicate_links=%d\n",
+            (int)ctDuplicateLinks);
+  }
+#endif
 }
 
 void CBrushArchive::ReadEntitySectorLinks_t( CTStream &strm)  // throw char *

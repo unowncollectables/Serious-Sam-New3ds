@@ -22,7 +22,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <Engine/Base/Console.h>   // SAM3DS patch 18: CPrintF for the FreeMemory guard
 #ifdef PLATFORM_3DS
 #include <malloc.h>   // SAM3DS patch 23: struct mallinfo for the ALLOCFAIL report
-#include <3ds.h>      // SAM3DS B19: svcGetSystemTick / SYSCLOCK_ARM11 for the load timers
+#include <3ds.h>
+#include <stdio.h>
+#include <Engine/Base/Sam3DSBuild.h>
 #endif
 
 /* rcg10282005  "new.h" is deprecated in newer C++ standards... --ryan. */
@@ -59,20 +61,11 @@ _CRTIMP _PNH __cdecl _set_new_handler( _PNH );*/
 #endif
 
 
-// SAM3DS (patch 23, Build 17; night-shift/gameon-alloc-audit.md):
-// allocation-failure forensics. Build 16 proved the enum fix (clean
-// state read, zero guard interventions) and then died seconds after
-// "game on" with the UNSIZED "Not enough memory!" -- the new-handler
-// string below (this site), not AllocMemory's sized variant. The
-// failing allocation therefore goes through C++ operator new, whose
-// handler receives no size and no caller. Sam3DSAllocFailReport
-// (defined with the registry below) prints size/caller/sbrk
-// watermark/mallinfo/registry-live BEFORE the FatalError at every
-// failure site, and the operator new/new[] interposition further
-// down supplies the size+caller the handler cannot.
-static void Sam3DSAllocFailReport( const char *strSite, SLONG slSize,
-                                   void *pvCaller );
-static void Sam3DSNoteBigAlloc( SLONG slSize, void *pvCaller );
+#ifdef PLATFORM_3DS
+[[noreturn]] static void Sam3DSAllocStop(const char *strSite, SLONG slSize,
+                                        void *pvCaller);
+#endif
+static void Sam3DSNoteBigAlloc(SLONG slSize, void *pvCaller);
 
 // if not enough memory
 #ifdef _MSC_VER
@@ -85,12 +78,11 @@ int NewHandler(size_t size)
 #else
 void NewHandler(void)
 {
-  // SAM3DS patch 23: report before dying (size unknown on this
-  // path -- the caller shown is inside libstdc++'s operator new;
-  // the interposed operator new below normally fires first).
-  Sam3DSAllocFailReport( "new-handler", -1, __builtin_return_address(0));
-  // terminate program
+#ifdef PLATFORM_3DS
+  Sam3DSAllocStop("new-handler", -1, __builtin_return_address(0));
+#else
   FatalError(TRANS("Not enough memory!"));
+#endif
 }
 #endif
 
@@ -343,15 +335,145 @@ void *AllocMemory( SLONG memsize )
   // memory handler asures no null results here?!
   if (pmem==NULL) {
     _CrtCheckMemory();
-    // SAM3DS patch 23: name the failure before the FatalError.
-    Sam3DSAllocFailReport( "AllocMemory", memsize,
-                           __builtin_return_address(0));
+#ifdef PLATFORM_3DS
+    Sam3DSAllocStop("AllocMemory", memsize, __builtin_return_address(0));
+#else
     FatalError(TRANS("Not enough memory (%d bytes needed)!"), memsize);
+#endif
   }
   Sam3DSNoteBigAlloc( memsize, __builtin_return_address(0));
   Sam3DSRegNoteAlloc( pmem, memsize, __builtin_return_address(0));
   return pmem;
 }
+
+
+#ifdef PLATFORM_3DS
+// Large FRMS buffers may fail on a fragmented malloc heap while linear
+// memory still has ample room. Only the texture frame allocator may
+// borrow this space, with a hard cap and a reserve for actual GPU data.
+static LightLock Sam3DSTexFrameSpillLock;
+static struct Sam3DSTexSpillLockInit {
+  Sam3DSTexSpillLockInit() { LightLock_Init(&Sam3DSTexFrameSpillLock); }
+} sam3ds_texSpillLockInit;
+static struct { void *pv; SLONG size; BOOL transitionReserve; } sam3ds_atFrameSpills[8];
+static unsigned sam3ds_ctFrameSpills = 0;
+static size_t sam3ds_slFrameSpills = 0;
+static size_t sam3ds_slTransitionSpills = 0;
+static unsigned sam3ds_ctTextureTransitions = 0;
+
+bool Sam3DSIsTextureTransition(void)
+{
+  return __atomic_load_n(&sam3ds_ctTextureTransitions,__ATOMIC_ACQUIRE)!=0;
+}
+
+void Sam3DSTextureTransitionBegin(void)
+{
+  __atomic_add_fetch(&sam3ds_ctTextureTransitions,1,__ATOMIC_RELEASE);
+}
+void Sam3DSTextureTransitionEnd(void)
+{
+  __atomic_sub_fetch(&sam3ds_ctTextureTransitions,1,__ATOMIC_RELEASE);
+}
+
+// The ordinary 32 MiB floor remains outside a cross-level load.
+// A fragmented general heap can reject 1.33 MiB although the
+// Tomb texture loader still has >32 MiB linear free. Permit at
+// most 4 MiB of additionally reserved CPU frames during an
+// actual transition, preserving a separate 24 MiB GPU floor.
+static bool Sam3DSCanSpillFrame(size_t freeLinear,size_t requested,
+                                size_t total,size_t emergency,bool transitioning,
+                                bool &usesTransitionReserve)
+{
+  constexpr size_t MiB=1024*1024;
+  usesTransitionReserve=false;
+  if (requested>12*MiB || total>12*MiB-requested || freeLinear<requested) return false;
+  const size_t remaining=freeLinear-requested;
+  if (remaining>=32*MiB) return true;
+  if (!transitioning || remaining<24*MiB || requested>4*MiB || emergency>4*MiB-requested) return false;
+  usesTransitionReserve=true;
+  return true;
+}
+
+void *Sam3DSAllocTextureFrames(SLONG size)
+{
+  if (size<384*1024 || size>4*1024*1024) return AllocMemory(size);
+  void *pv = malloc(size);
+  if (pv!=NULL) {
+    Sam3DSNoteBigAlloc(size, __builtin_return_address(0));
+    Sam3DSRegNoteAlloc(pv,size,__builtin_return_address(0));
+    return pv;
+  }
+
+  LightLock_Lock(&Sam3DSTexFrameSpillLock);
+  const size_t before = linearSpaceFree();
+  bool transitionReserve=false;
+  if (Sam3DSCanSpillFrame(before,(size_t)size,sam3ds_slFrameSpills,
+        sam3ds_slTransitionSpills,__atomic_load_n(&sam3ds_ctTextureTransitions,__ATOMIC_ACQUIRE)!=0,
+        transitionReserve)) {
+    for (unsigned i=0; i<ARRAYCOUNT(sam3ds_atFrameSpills); ++i) {
+      if (sam3ds_atFrameSpills[i].pv!=NULL) continue;
+      pv=linearAlloc(size);
+      if (pv) {
+        sam3ds_atFrameSpills[i].pv=pv;
+        sam3ds_atFrameSpills[i].size=size;
+        sam3ds_atFrameSpills[i].transitionReserve=transitionReserve;
+        sam3ds_slFrameSpills+=size;
+        if (transitionReserve) sam3ds_slTransitionSpills+=size;
+        __atomic_add_fetch(&sam3ds_ctFrameSpills,1,__ATOMIC_RELEASE);
+      }
+      break;
+    }
+  }
+  LightLock_Unlock(&Sam3DSTexFrameSpillLock);
+  if (!pv) Sam3DSAllocStop("TextureFrames",size,__builtin_return_address(0));
+  CPrintF("SAM3DS TEXSPILL size=%d linfree_before_kb=%u transition_reserve=%d\n",
+          (int)size,(unsigned)(before>>10),(int)transitionReserve);
+  return pv;
+}
+
+static SLONG Sam3DSTextureFrameSize(void *pv, BOOL bRelease)
+{
+  if (!pv || !__atomic_load_n(&sam3ds_ctFrameSpills,__ATOMIC_ACQUIRE)) return 0;
+  SLONG size=0;
+  LightLock_Lock(&Sam3DSTexFrameSpillLock);
+  for (unsigned i=0; i<ARRAYCOUNT(sam3ds_atFrameSpills); ++i) {
+    if (sam3ds_atFrameSpills[i].pv!=pv) continue;
+    size=sam3ds_atFrameSpills[i].size;
+    if (bRelease) {
+      Sam3DSTexUntag(pv);
+      linearFree(pv);
+      sam3ds_atFrameSpills[i].pv=NULL;
+      sam3ds_atFrameSpills[i].size=0;
+      if (sam3ds_atFrameSpills[i].transitionReserve)
+        sam3ds_slTransitionSpills-=size;
+      sam3ds_atFrameSpills[i].transitionReserve=FALSE;
+      sam3ds_slFrameSpills-=size;
+      __atomic_sub_fetch(&sam3ds_ctFrameSpills,1,__ATOMIC_RELEASE);
+    }
+    break;
+  }
+  LightLock_Unlock(&Sam3DSTexFrameSpillLock);
+  return size;
+}
+
+void Sam3DSFreeTextureFrames(void *pv)
+{
+  if (!Sam3DSTextureFrameSize(pv,TRUE)) FreeMemory(pv);
+}
+
+void Sam3DSGrowTextureFrames(void **ppv, SLONG size)
+{
+  const SLONG old=Sam3DSTextureFrameSize(*ppv,FALSE);
+  if (!old) {
+    GrowMemory(ppv,size);
+    return;
+  }
+  void *pv=Sam3DSAllocTextureFrames(size);
+  memcpy(pv,*ppv,(size_t)(size<old ? size : old));
+  Sam3DSFreeTextureFrames(*ppv);
+  *ppv=pv;
+}
+#endif
 
 #ifdef _MSC_VER
 #ifndef NDEBUG
@@ -820,42 +942,51 @@ static void Sam3DSNoteBigAlloc( SLONG slSize, void *pvCaller )
   Sam3DSRegUnlock();
 }
 
-static void Sam3DSAllocFailReport( const char *strSite, SLONG slSize,
-                                   void *pvCaller )
-{
 #ifdef PLATFORM_3DS
-  // newlib heap state: sbrk watermark vs the recorded heap base,
-  // plus dlmalloc's own accounting (arena = heap span obtained,
-  // uordblks = bytes in use, fordblks = bytes free in-arena).
-  void *pvBreak = sbrk(0);
-  ULONG ulBase = (__malloc_sbrk_base != NULL)
-                 ? (ULONG)__malloc_sbrk_base : 0;
-  struct mallinfo mi = mallinfo();
-  CPrintF( "SAM3DS B21 ALLOCFAIL site=%s size=%d caller=%p stage=%s "
-           "sbrk=%p heapbase=%p heapspan=%d arena=%d inuse=%d "
-           "freearena=%d keepcost=%d reglive=%d regactive=%d\n",
-           (strSite != NULL) ? strSite : "?",
-           (int)slSize, pvCaller, sam3ds_strStage,
-           pvBreak, (void *)ulBase,
-           (int)((ULONG)pvBreak - ulBase),
-           (int)mi.arena, (int)mi.uordblks, (int)mi.fordblks,
-           (int)mi.keepcost,
-           (int)sam3ds_ctRegLive, (int)sam3ds_bRegActive);
-  CPrintF( "SAM3DS B21 ALLOCFAIL big-ring: count=%d largest=%u "
-           "largestcaller=%p last:",
-           (int)sam3ds_ctBigAllocs, (unsigned)sam3ds_ulBigLargest,
-           (void *)sam3ds_ulBigLargestCaller);
-  {for( INDEX i=0; i<SAM3DS_BIG_N; i++) {
-    INDEX iSlot = (sam3ds_bigHead + SAM3DS_BIG_N - 1 - i) % SAM3DS_BIG_N;
-    if( sam3ds_bigSize[iSlot]==0) break;
-    CPrintF( " [%u@%p]", (unsigned)sam3ds_bigSize[iSlot],
-             (void *)sam3ds_bigCaller[iSlot]);
-  }}
-  CPrintF( "\n");
-#else
-  (void)strSite; (void)slSize; (void)pvCaller;
-#endif
+// FatalError can return under reentry, and ordinary engine logging itself
+// allocates. Never call either when malloc has already failed.
+[[noreturn]] static void Sam3DSAllocStop(const char *strSite, SLONG slSize,
+                                        void *pvCaller)
+{
+  static int iReporter = 0;
+  if (__atomic_exchange_n(&iReporter, 1, __ATOMIC_ACQ_REL) != 0) {
+    // Give the first reporter a bounded chance to write the receipt.
+    svcSleepThread(250000000LL);
+    svcExitProcess();
+  }
+
+  // The allocator has released its lock by the time it reports failure.
+  const struct mallinfo mi = mallinfo();
+  char acReport[256];
+  const int iChars = snprintf(acReport, sizeof(acReport),
+    "SAM3DS ALLOCFAIL stop site=%s size=%d caller=%p "
+    "arena=%d inuse=%d freearena=%d keepcost=%d\n",
+    strSite, (int)slSize, pvCaller, (int)mi.arena, (int)mi.uordblks,
+    (int)mi.fordblks, (int)mi.keepcost);
+  if (iChars > 0) {
+    const u32 ulSize = iChars < (int)sizeof(acReport) ? (u32)iChars
+                                                    : sizeof(acReport)-1;
+    svcOutputDebugString(acReport, (s32)ulSize);
+    // Use FS directly: no CTString, buffered stdio stream, or console lock.
+    extern int _sam3ds_iSecondEncounter;
+    const char *strPath = _sam3ds_iSecondEncounter
+      ? "/sam3ds-tse/" SAM3DS_BUILD_LOG_STEM "-oom.log"
+      : "/sam3ds/" SAM3DS_BUILD_LOG_STEM "-oom.log";
+    Handle hFile;
+    if (R_SUCCEEDED(FSUSER_OpenFileDirectly(&hFile, ARCHIVE_SDMC,
+        fsMakePath(PATH_EMPTY, ""), fsMakePath(PATH_ASCII, strPath),
+        FS_OPEN_WRITE | FS_OPEN_CREATE, 0))) {
+      u32 ulWritten = 0;
+      if (R_SUCCEEDED(FSFILE_Write(hFile, &ulWritten, 0, acReport, ulSize,
+                                  FS_WRITE_FLUSH)) && ulWritten == ulSize) {
+        FSFILE_SetSize(hFile, ulWritten);
+      }
+      FSFILE_Close(hFile);
+    }
+  }
+  svcExitProcess();
 }
+#endif
 
 #ifdef PLATFORM_3DS
 // SAM3DS (patch 23, Build 17): operator new/new[] interposition.
@@ -865,8 +996,8 @@ static void Sam3DSAllocFailReport( const char *strSite, SLONG slSize,
 // own AllocMemory discipline. On failure we can finally print the
 // requested size and the CALLER (return address 0 is the new
 // expression's own call site -- or a libstdc++ internal caller,
-// which addr2line resolves just as well) before the same
-// FatalError the stock new-handler produced. operator delete
+// which addr2line resolves just as well) before the no-return 3DS
+// emergency shutdown. operator delete
 // forwards to free(), which is precisely what libstdc++'s delete
 // did, so FREEGUARD's view of the heap is unchanged (it hooks the
 // engine's FreeMemory function, never operator delete). The
@@ -877,9 +1008,7 @@ void *operator new(std::size_t size)
   if( pv != NULL) return pv;
   pv = malloc( (size>0) ? size : 1);
   if( pv == NULL) {
-    Sam3DSAllocFailReport( "operator new", (SLONG)size,
-                           __builtin_return_address(0));
-    FatalError(TRANS("Not enough memory!"));
+    Sam3DSAllocStop("operator new", (SLONG)size, __builtin_return_address(0));
   }
   Sam3DSNoteBigAlloc( (SLONG)size, __builtin_return_address(0));
   return pv;
@@ -890,9 +1019,7 @@ void *operator new[](std::size_t size)
   if( pv != NULL) return pv;
   pv = malloc( (size>0) ? size : 1);
   if( pv == NULL) {
-    Sam3DSAllocFailReport( "operator new[]", (SLONG)size,
-                           __builtin_return_address(0));
-    FatalError(TRANS("Not enough memory!"));
+    Sam3DSAllocStop("operator new[]", (SLONG)size, __builtin_return_address(0));
   }
   Sam3DSNoteBigAlloc( (SLONG)size, __builtin_return_address(0));
   return pv;
@@ -1637,10 +1764,11 @@ void ResizeMemory( void **ppv, SLONG slSize )
   // memory handler asures no null results here?!
   if (pv==NULL) {
     _CrtCheckMemory();
-    // SAM3DS patch 23: name the failure before the FatalError.
-    Sam3DSAllocFailReport( "ResizeMemory", slSize,
-                           __builtin_return_address(0));
+#ifdef PLATFORM_3DS
+    Sam3DSAllocStop("ResizeMemory", slSize, __builtin_return_address(0));
+#else
     FatalError(TRANS("Not enough memory (%d bytes needed)!"), slSize);
+#endif
   }
   *ppv = pv;
   if( sam3ds_bRegActive) {

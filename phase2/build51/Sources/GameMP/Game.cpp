@@ -2809,8 +2809,13 @@ INDEX FixQuicksaveDir(const CTFileName &fnmDir, INDEX ctMax)
 
   // delete all old ones while number of files is too large
   FORDELETELIST(QuickSave, qs_lnNode, lh, itqs) {
-    if (ctCount>ctMax) {
+    if (ctMax>=0 && ctCount>ctMax) {
+#ifdef PLATFORM_3DS
+      if (RemoveFile(itqs->qs_fnm))
+        RemoveFile(itqs->qs_fnm+".bak");
+#else
       RemoveFile(itqs->qs_fnm);
+#endif
       RemoveFile(itqs->qs_fnm.NoExt()+"Tbn.tex");
       RemoveFile(itqs->qs_fnm.NoExt()+".des");
       ctCount--;
@@ -2838,8 +2843,12 @@ CTFileName CGame::GetQuickSaveName(BOOL bSave)
       fnmDir = CTString("SaveGame\\SplitScreen\\Quick\\");
     }
   }
-  // load last saved number 
-  INDEX iLast = FixQuicksaveDir(fnmDir, bSave ? gam_iQuickSaveSlots-1 : gam_iQuickSaveSlots );
+  // Find the next number without deleting the preceding generation.
+#ifdef PLATFORM_3DS
+  INDEX iLast = FixQuicksaveDir(fnmDir,-1);
+#else
+  INDEX iLast = FixQuicksaveDir(fnmDir,bSave ? gam_iQuickSaveSlots-1 : gam_iQuickSaveSlots);
+#endif
   if (bSave) {
     iLast++;
   }
@@ -2872,10 +2881,17 @@ void CGame::GameMainLoop(void)
             Sam3DSNowMs()-ullQ0);
 #endif
     CTString strDes = GetDefaultGameDescription(TRUE);
-    SaveGame(fnm);
-    SaveStringVar(fnm.NoExt()+".des", strDes);
 #ifdef PLATFORM_3DS
-    CPrintF("SAM3DS B47 QSAVE done total=%llums\n", Sam3DSNowMs()-ullQ0);
+    if (SaveGame(fnm)) {
+      SaveStringVar(fnm.NoExt()+".des",strDes);
+      FixQuicksaveDir(fnm.FileDir(),gam_iQuickSaveSlots>0 ? gam_iQuickSaveSlots : 1);
+      CPrintF("SAM3DS B47 QSAVE done total=%llums\n",Sam3DSNowMs()-ullQ0);
+    } else {
+      CPrintF("SAM3DS QSAVE failed; existing slots unchanged\n");
+    }
+#else
+    SaveGame(fnm);
+    SaveStringVar(fnm.NoExt()+".des",strDes);
 #endif
   }
   // if quickload invoked

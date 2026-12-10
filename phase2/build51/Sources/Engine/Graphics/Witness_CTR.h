@@ -334,6 +334,8 @@ void Sam3DSWitnessTickEnd( INDEX iChainAtExit);
 BOOL Sam3DSWitnessInTick(void);
 void Sam3DSWitnessTickNoteUpload( INDEX ctBytes, INDEX iMs);
 void Sam3DSWitnessTickNoteRead( INDEX ctBytes, INDEX iMs);
+// Count tiny, already-resident zip copies without timing each memcpy.
+void Sam3DSWitnessTickNoteTinyResidentRead( INDEX ctBytes);
 void Sam3DSWitnessTickNoteThink(void);
 void Sam3DSWitnessTickNotePAA(void);
 void Sam3DSWitnessTickNoteSnd(void);

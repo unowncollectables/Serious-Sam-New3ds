@@ -50,6 +50,7 @@
 #include <Engine/Base/Serial.h>
 #include <Engine/Graphics/Texture.h>
 #include <Engine/Models/Model.h>
+#include <Engine/Network/LevelChange.h>
 #include <Engine/Templates/Stock_CTextureData.h>
 #include <Engine/Templates/Stock_CModelData.h>
 #include <Engine/Templates/DynamicArray.cpp>
@@ -832,6 +833,16 @@ BOOL Sam3DSParPreload_t(CDynamicArray<CTFileName> &afnm)
   INDEX ct = afnm.Count();
   if (ct <= 0) return FALSE;
 
+  // Low-headroom transition: use the existing ordered serial body,
+  // before making any stocks, worker stacks or deferred GPU uploads.
+  // The serial worker decodes and uploads one texture before the
+  // next, so its temporary CPU frames don't pile up concurrently.
+  const size_t linear=linearSpaceFree();
+  if (_lphCurrent==LCP_SIGNALLED && linear<28u*1024u*1024u) {
+    CPrintF("SAM3DS PARLOAD serial-low-headroom linear=%u items=%d\n",(unsigned)linear,(int)ct);
+    return FALSE;
+  }
+
   // Build 22: decline BEFORE any stock state is touched when no
   // worker core is proven. The caller then runs the verbatim
   // pre-B21 serial body -- a workers=0 preload IS the serial
@@ -1032,7 +1043,12 @@ BOOL Sam3DSParPreload_t(CDynamicArray<CTFileName> &afnm)
   // hardware, which puts the bracket at the 32 MB ceiling with
   // ~130 MB of grant still uncommitted behind it. The inputs are
   // logged so the gate log explains the bracket it ran with.
-  {
+  if (_lphCurrent == LCP_SIGNALLED) {
+    // During ChangeLevel_internal, the old world still occupies memory.
+    // A cache hit still needs a second full buffer in Stream.cpp, so give
+    // required texture allocations priority over speculative fills.
+    CPrintF("SAM3DS PARLOAD readahead=off reason=level-transition\n");
+  } else {
     extern SLONG Sam3DSHeapHighWater(void);
     struct mallinfo mi = mallinfo();
     const SLONG slGrant = 186646528;   // 178 MB APPMEMALLOC limit
@@ -1050,8 +1066,11 @@ BOOL Sam3DSParPreload_t(CDynamicArray<CTFileName> &afnm)
       const SLONG slHeap = 64*1024*1024;   // __ctru_heap_size (SeriousSam.cpp)
       SLONG slAvail = (SLONG)mi.fordblks;
       if ((SLONG)mi.arena < slHeap) slAvail += slHeap - (SLONG)mi.arena;
-      slCapBytes = slAvail / 3;
-      if (slCapBytes > 12*1024*1024) slCapBytes = 12*1024*1024;
+      // Leave contiguous heap space for the active decompressed
+      // stream, its RGBA mip chain, and worker scratch. The cached
+      // copy is still speculative and may never be consumed.
+      slCapBytes = slAvail / 6;
+      if (slCapBytes > 4*1024*1024) slCapBytes = 4*1024*1024;
     }
 #endif
     if (slCapBytes < 2*1024*1024) slCapBytes = 2*1024*1024;
