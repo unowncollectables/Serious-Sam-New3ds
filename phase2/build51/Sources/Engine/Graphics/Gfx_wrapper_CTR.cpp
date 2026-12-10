@@ -55,6 +55,10 @@
 // matrices in row-major math convention: clip_i = sum_j M[i][j] * v_j
 static FLOAT CTR_afProj[16];       // projection (ortho/frustum)
 static FLOAT CTR_afView[16];       // view (modelview)
+// Cache the CPU math, not GPU state: overlays can overwrite the uniforms.
+static C3D_Mtx CTR_mtxMvp;
+static FLOAT CTR_afMvpDepth[2];
+static BOOL CTR_bMvpDirty = TRUE;
 // per-unit texture matrix. MUST default to IDENTITY -- that is GL's
 // texture-matrix default, and the engine relies on it: outside terrain
 // rendering NOTHING ever calls gfxSetTextureMatrix, so whatever sits
@@ -98,6 +102,7 @@ static void CTR_MtxIdentity( FLOAT *pf)
 // draw, and UNIFLOG proved the composed MVP sane on hardware.)
 void CTR_InitMatrixState(void)
 {
+  CTR_bMvpDirty = TRUE;
   for( INDEX iUnit=0; iUnit<GFX_MAXTEXUNITS; iUnit++) {
     CTR_MtxIdentity( CTR_afTexMtx[iUnit]);
   }
@@ -137,9 +142,14 @@ static void CTR_MtxToC3D( C3D_Mtx *pOut, const FLOAT *pf)
   }
 }
 
-// compose MVP = proj x view, fold tilt + depth-range, upload both uniforms
-static void CTR_UploadMatrices(void)
+// CPU-only derivation; the caller still checks citro3d's live uniform store.
+static const C3D_Mtx &CTR_DeriveMvp(void)
 {
+  const FLOAT afDepth[2] = { GFX_fMinDepthRange, GFX_fMaxDepthRange };
+  if (!CTR_bMvpDirty
+      && memcmp(CTR_afMvpDepth, afDepth, sizeof(afDepth))==0) {
+    return CTR_mtxMvp;
+  }
   FLOAT afMVP[16];
   CTR_MtxMultiply( afMVP, CTR_afProj, CTR_afView);
 
@@ -165,6 +175,14 @@ static void CTR_UploadMatrices(void)
     afFold[2*4+j] =  fA*afMVP[2*4+j] + fB*afMVP[3*4+j];
     afFold[3*4+j] =  afMVP[3*4+j];
   }
+  CTR_MtxToC3D(&CTR_mtxMvp, afFold);
+  memcpy(CTR_afMvpDepth, afDepth, sizeof(afDepth));
+  CTR_bMvpDirty = FALSE;
+  return CTR_mtxMvp;
+}
+
+static void CTR_UploadMatrices(void)
+{
   /* SAM3DS B46 (patch 53, FPS item 2): skip a uniform upload whose
    * value already sits in citro3d's uniform store. Every draw used
    * to re-upload both matrices (8 vec4 writes + dirty flags + GPU
@@ -172,13 +190,13 @@ static void CTR_UploadMatrices(void)
    * comparison is against C3D_FVUnif itself -- the store the next
    * draw flushes from -- so any other writer (bottom UI, clears)
    * is accounted for automatically. */
-  C3D_Mtx mtx;
-  CTR_MtxToC3D( &mtx, afFold);
-  if( memcmp( &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocMVP], mtx.r, sizeof(mtx.r))!=0) {
-    C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocMVP, &mtx);
+  const C3D_Mtx &mtxMvp = CTR_DeriveMvp();
+  if( memcmp( &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocMVP], mtxMvp.r, sizeof(mtxMvp.r))!=0) {
+    C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocMVP, &mtxMvp);
   }
 
   // texture matrix for unit 0 (identity when the engine never set one)
+  C3D_Mtx mtx;
   CTR_MtxToC3D( &mtx, CTR_afTexMtx[0]);
   if( memcmp( &C3D_FVUnif[GPU_VERTEX_SHADER][CTR_iLocTexMtx], mtx.r, sizeof(mtx.r))!=0) {
     C3D_FVUnifMtx4x4( GPU_VERTEX_SHADER, CTR_iLocTexMtx, &mtx);
@@ -392,6 +410,7 @@ static void ctr_SetOrtho( const FLOAT fLeft, const FLOAT fRight, const FLOAT fTo
   CTR_afProj[5]  = fSy;  CTR_afProj[7]  = -(fTop+fBottom)/(fTop-fBottom);
   CTR_afProj[10] = fSz;  CTR_afProj[11] = -(fFar+fNear)/(fFar-fNear);
   CTR_bProjSet = TRUE;
+  CTR_bMvpDirty = TRUE;
 }
 
 static void ctr_SetFrustum( const FLOAT fLeft, const FLOAT fRight,
@@ -419,6 +438,7 @@ static void ctr_SetFrustum( const FLOAT fLeft, const FLOAT fRight,
   CTR_afProj[11] = fD;
   CTR_afProj[14] = -1.0f;
   CTR_bProjSet = TRUE;
+  CTR_bMvpDirty = TRUE;
 
   // patch 17 (lane B, marker d3): one-shot frustum numbers for the
   // first perspective setups, so the log proves the frustum the world
@@ -440,6 +460,7 @@ static void ctr_SetViewMatrix( const FLOAT *pfMatrix)
   GFX_bViewMatrix = (pfMatrix!=NULL);
   if( pfMatrix!=NULL) CTR_MtxFromGL( CTR_afView, pfMatrix);
   else CTR_MtxIdentity( CTR_afView);
+  CTR_bMvpDirty = TRUE;
 }
 
 static void ctr_SetTextureMatrix( const FLOAT *pfMatrix)
