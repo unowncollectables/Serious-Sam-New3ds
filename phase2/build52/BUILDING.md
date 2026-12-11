@@ -37,8 +37,45 @@ for phase in phase1 phase2; do
   while IFS= read -r overlay; do
     cp -a "$overlay/." "$engine/Sources/"
   done < <(find "$port/$phase" -mindepth 2 -maxdepth 2 -type d -name Sources |
-           grep -E '/build[0-9]+/Sources$' | sort -V)
+           grep -E '/build[0-9]+/Sources
+cp "$DEVKITPRO/portlibs/3ds/include/ogg/config_types.h" \
+  "$engine/Sources/External/libogg/include/ogg/config_types.h"
+
+# ECC generates entity sources and must run on the build computer.
+cmake -S "$engine/Sources/Ecc" -B "$engine/build-host-ecc" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build "$engine/build-host-ecc" --target ecc
+
+export CPATH="$DEVKITPRO/portlibs/3ds/include${CPATH:+:$CPATH}"
+cmake -S "$engine/Sources" -B "$engine/build-n3ds" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$port/phase1/platform3ds/devkitarm-3ds-toolchain.cmake" \
+  -DDEVKITPRO="$DEVKITPRO" -DDEVKITARM="$DEVKITARM" \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DTFE=ON \
+  -DUSE_SYSTEM_SDL2=OFF -DUSE_SYSTEM_ZLIB=OFF -DUSE_ASM=OFF -DUSE_TREMOR=ON \
+  -DECC="$engine/build-host-ecc/ecc" \
+  -DSAM3DS_SDL2_PREFIX="$SDL2_3DS_PREFIX"
+cmake --build "$engine/build-n3ds" --target ssam
+```
+
+## Package and install
+
+The engine emits `build-n3ds/ssam-tfe`. To package the application without
+retail data:
+
+```sh
+MAKEROM=/absolute/path/to/makerom \
+  bash "$port/phase2/build52/packaging/build-dot-qa-cia.sh" \
+  "$engine/build-n3ds/ssam-tfe" /absolute/path/to/icon.smdh "$port/out-n3ds"
+```
+
+The expected output name and identity are listed on the
+[1.52.0 test card](../../builds/test-card-dot-qa-1.52.0.md).
+Keep generated installers and game data out of the repository. To set up your
+own game data or update an existing card, follow the [install guide](INSTALLING.md).
+ | sort -V)
 done
+# The overlay stores this generated-archive helper as a regular file.
+chmod +x "$engine/Sources/cmake/sam3ds-prefix-combined.sh"
 cp "$DEVKITPRO/portlibs/3ds/include/ogg/config_types.h" \
   "$engine/Sources/External/libogg/include/ogg/config_types.h"
 
