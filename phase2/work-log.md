@@ -1251,3 +1251,14 @@ MAPICON's (the card's manual NETRICSA map exercise),
 is the hardware run. Full detail:
 phase2/patches/35-build28.md. Card:
 builds/test-card-build28.md.
+
+## Dec 15 — Build 53 (patch 59, v1.53.0): async SD logging + SPIKE lines (Claude, source only)
+
+Nate on 1.52.0: smooth except an odd stutter and some low-fps spots. Lead
+cause: the 300-frame heartbeat burst flushes 7–9 lines to SD on the main
+thread. B53 moves log writes to a writer thread on a spare core (marker
+synclog.txt restores per-line flush), drains on FatalError/exit/OOM, adds a
+SPIKE line per hitch and a FRAME heartbeat line, and an fxlow.txt marker
+to halve effect-texture resolution. Not compiled here (no toolchain, no
+upstream checkout); ring logic host-tested. Record:
+phase2/patches/59-build53.md. Card: builds/test-card-build53.md.
