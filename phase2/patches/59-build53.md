@@ -80,3 +80,19 @@ the player moved.
   cap) are the other likely hitch source. SPIKE lines with a high `upl=`
   will say whether they matter before anything is changed there.
 - Sound mixing still runs on the main thread (untraced share).
+
+## What Nathan's Build 52 log shows (Dec 16)
+
+`build52-dotqa0.log` (saved outside the repo) covers boot and about 40 s on the
+main menu. No level was loaded, so it has no gameplay frame data.
+
+- The only slow window is the first one after the menu appears: frame-time
+  p95 = 84 ms and p99 = 218 ms, while that window wrote 1626 log lines
+  (TEXCHK, DEEPCHK and 120 per-frame "endframe" lines), each flushed to SD on
+  the main thread.
+- Every later window wrote 5-6 lines and ran at a flat 8/8/8-9 ms.
+
+So the one hitch the log can show lines up with synchronous log writes, which is
+what Build 53's async writer moves off the main thread. Gameplay stutter still
+needs a Build 53 log from inside a level, where the new SPIKE lines will name
+the cause of each slow frame.
