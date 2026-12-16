@@ -1,7 +1,9 @@
 # Patch 59 — Serious Sam Build 53 (v1.53.0): async SD logging, SPIKE/FRAME lines, optional low-cost effect textures
 
 Status: **source only, not compiled.** Written in a cloud session that has
-no devkitARM and no copy of the pinned upstream engine, so the overlay has
+no devkitARM (its network blocks the devkitPro package hosts) and no copy
+of the pinned upstream engine (a separate repository outside this session's
+access), so the overlay has
 not been built, packaged, gated in Azahar or run on hardware. The new log
 ring was unit-tested on a desktop compiler against pthread stand-ins for
 libctru (order preserved across 60,000 lines from three threads, ring-full
@@ -55,8 +57,8 @@ every remaining line without removing any line.
    - Sam3DSLogAsyncStart is called from the menu-mark block.
 4. **Engine/Graphics/Texture.cpp — effect-texture cost and optional cap.**
    Effect textures (water, fire, lava, plasma) re-render on the CPU every game
-   tick while visible. Their animate+render time is accumulated for the
-   lines above. Marker `sdmc:/sam3ds/fxlow.txt` caps `tex_iEffectSize` at 6
+   tick while visible. Their animate, render and mipmap/filter time is
+   accumulated for the lines above. Marker `sdmc:/sam3ds/fxlow.txt` caps `tex_iEffectSize` at 6
    (64×64, about a quarter of the work); default unchanged.
 5. **Engine/Base/Sam3DSBuild.h** → 53 (log `build53-dotqa0.log`, CIA raw
    version 1872 = 1.53.0 via the unchanged packaging script).

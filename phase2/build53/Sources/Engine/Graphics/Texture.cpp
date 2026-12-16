@@ -1544,6 +1544,9 @@ void CTextureData::SetAsCurrent( INDEX iFrameNo/*=0*/, BOOL bForceUpload/*=FALSE
   // effect texture might need dynamic mipmaps creation
   if( bNeedUpload && td_ptegEffect!=NULL) {
     _sfStats.StartTimer(CStatForm::STI_EFFECTRENDER);
+#ifdef PLATFORM_3DS
+    const u64 ullMip0 = svcGetSystemTick();   // B53: counted with the fx cost
+#endif
     const INDEX iTexFilter = td_ptegEffect->IsWater() ? NONE : tex_iEffectFiltering;  // don't filter water textures
     if( td_tpLocal.tp_bSingleMipmap) { // no mipmaps?
       if( iTexFilter!=NONE) FilterBitmap( iTexFilter, td_pulFrames, td_pulFrames, pixWidth, pixHeight);
@@ -1551,6 +1554,9 @@ void CTextureData::SetAsCurrent( INDEX iFrameNo/*=0*/, BOOL bForceUpload/*=FALSE
       const INDEX ctFine = tex_bDynamicMipmaps ? 15 : 0; // whether they're fine or coarse still depends on cvar
       MakeMipmaps( ctFine, td_pulFrames, pixWidth,pixHeight, iTexFilter);
     } // done with effect
+#ifdef PLATFORM_3DS
+    _sam3ds_ullFxTicks += svcGetSystemTick() - ullMip0;   // mipmaps/filter: time only, not a render
+#endif
     _sfStats.StopTimer(CStatForm::STI_EFFECTRENDER);
   } 
 
