@@ -26,6 +26,25 @@ send back.
 - Everything from 1.53.0 (async log writer, SPIKE lines, `fxlow.txt`) is
   still in.
 
+## Azahar check before Nathan tests (Ghost or Dot)
+
+Nathan tests each build once, so run this on the real path in Azahar
+first and send back `build54-dotqa0.log`:
+
+1. Build with the 1.54.0 steps; the CIA must be
+   `Serious-Sam-Dot-QA-1.54.0.cia`. A compile error log is just as useful.
+2. Boot to the menu. In Options → Advanced options, change one value with
+   the D-pad and press R: it should apply.
+3. Start Hatshepsut and play a few minutes, including any water or fire.
+   The log should show `SAM3DS B53 FRAME` lines every ~10 s and a
+   `SAM3DS B53 SPIKE` line for each slow frame. These tell what to fix
+   next for fps.
+4. Open NETRICSA (double-tap X): D-pad left/right changes message, L/R
+   changes category, B leaves.
+5. Main menu → NETWORK: the log should show `SAM3DS B54 NET socInit`.
+6. If TSE data is set up, pick The Second Encounter and start its first
+   level once.
+
 ## What to try on the console
 
 1. Back up `sdmc:/sam3ds/data/SaveGame/` and install over 1.53.0 as usual.
