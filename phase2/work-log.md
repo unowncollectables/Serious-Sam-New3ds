@@ -1262,3 +1262,16 @@ SPIKE line per hitch and a FRAME heartbeat line, and an fxlow.txt marker
 to halve effect-texture resolution. Not compiled here (no toolchain, no
 upstream checkout); ring logic host-tested. Record:
 phase2/patches/59-build53.md. Card: builds/test-card-build53.md.
+
+## Dec 16 — Build 54 (patch 60, v1.54.0): pad menus, NETRICSA pad, network sockets (Claude, source only)
+
+Nate: keep going past B53 in order fps, pad menus, multiplayer/TSE. Fps:
+no change (no Azahar or game data in the cloud, no in-level log yet).
+Menus: R applies in the option lists (mgVarApply had no pad route);
+NETRICSA D-pad left/right = message, L/R = category. Multiplayer: soc:U was
+only ever started by the witness net client, now compiled out; B54 starts
+it lazily on entering NETWORK. TSE: combined-build paths checked by
+reading. devkitARM now runs in the cloud via Docker, but the upstream
+engine is out of reach, so not compiled; the socket function compiled
+alone. Record: phase2/patches/60-build54.md. Card:
+builds/test-card-build54.md.
