@@ -1298,3 +1298,9 @@ none is read during a level load.
   `Scripts/Sam3DSDetail.ini`, loaded at boot after the defaults). B46-B55
   boot values are now first-run defaults only. Patch 61 and the 1.55.0
   test card updated. Not compiled.
+
+- Dec 17 (later still): Nate wanted the original menus to work, not a new
+  one. DETAIL AND SPEED removed. Video Options PREFERENCES now applies a
+  3DS Speed/Normal/Quality preset (the PC GLSettings presets never matched
+  citro3d); the boot-forced B46-B55 values became the Normal preset,
+  applied once; PersistentSymbols.ini is saved on every Options apply.

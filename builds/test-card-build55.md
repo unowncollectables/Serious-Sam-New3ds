@@ -18,25 +18,22 @@ log is just as useful to send back.
   takes out every Build 53 engine change (the background log writer, the
   SPIKE/FRAME lines, the fx timing and the fxlow.txt and synclog.txt
   switches), so logging works exactly as in 1.52.0.
-- **New menu: Options > DETAIL AND SPEED.** The game's own detail
-  settings as pad choices. Up/down picks a row, left/right changes it, B
-  goes back. Each change takes effect at once and is saved to
-  `Scripts/Sam3DSDetail.ini`, so it stays after a reboot. The defaults
-  below apply only until you change something.
-
-  | Row | Choices | Default | What it does |
-  |---|---|---|---|
-  | WATER AND FIRE | Low / Medium / High | Medium | Size of animated water, fire, lava (`tex_iEffectSize` 5/6/7). Lower is faster near them. |
-  | FIRE SMOOTHING | Off / On | Off | Blur pass on fire and lava (`tex_iEffectFiltering` 0/4). |
-  | WALL LIGHTING | Low / Medium / High | Medium | Lighting detail on walls (`shd_iStaticSize` 6/7/8). Lower cuts the hitch turning into a new room. |
-  | DISTANT DETAIL | Low / Normal | Low | Fine texture on far walls (`wld_iDetailRemovingBias` 5/3). |
-  | DYNAMIC SHADOWS | Off / On | Off | Shadows from gunfire and explosions (`shd_iAllowDynamic`). On is much slower. |
-  | MODEL SHINE | Off / On | Off | Shine and reflections on weapons and enemies. |
-  | ENEMY DETAIL | Full / Reduced | Full | Reduced switches far enemies to simpler models sooner (`mdl_fLODMul` 2.0). |
-
-  The menu shows what is in effect now, including anything typed in the
-  console. High/On on everything is the PC look; the defaults are the
-  1.54.0 look plus the four lighter settings.
+- **The game's own Options menus now work and save.** No new menus.
+  - Video Options > PREFERENCES (Speed / Normal / Quality) now changes
+    the picture. Before, it did nothing on the 3DS, because the PC
+    presets are for PC graphics cards and none matched the 3DS.
+    - **Normal** (the default) is what 1.54.0 used, plus smaller
+      water, fire and lava, and lighter wall lighting.
+    - **Speed** goes lower again on water/fire, wall lighting and far
+      wall detail.
+    - **Quality** is the PC look: dynamic shadows, model shine, full
+      water and fire, full wall lighting.
+  - RENDERING OPTIONS and ADVANCED OPTIONS changes are no longer undone
+    at the next boot. Earlier builds forced their own values at every
+    start.
+  - Settings now save as soon as you press APPLY (or R), apply Video
+    Options, or leave the AUDIO page. Before, they were only saved when
+    the game was quit from its own menu, so closing with HOME lost them.
 - **Kept from 1.54.0:** R applies in the option menus, NETRICSA D-pad
   left/right and L/R, network sockets start when you open NETWORK.
 
@@ -45,18 +42,20 @@ log is just as useful to send back.
 1. Build with the 1.55.0 steps; the CIA must be
    `Serious-Sam-Dot-QA-1.55.0.cia`.
 2. Boot to the menu, change one Advanced option with the D-pad, press R.
-3. The log should show `SAM3DS B55 PERF tex_iEffectSize=6 ...` and then
-   `SAM3DS B55 DETAIL defaults ...` at boot (first run, no saved file).
-4. Options > DETAIL AND SPEED: walk every row with up/down (it wraps from
-   the last row to the first), change each with left/right, back out with
-   B. Set WATER AND FIRE to High, quit, boot again, reopen the menu: it
-   must still say High, and the log must say `SAM3DS B55 DETAIL saved
-   fx=7 ...`. Set it back to Medium.
+   The log should show `SAM3DS B55 SETTINGS saved (options-apply)`.
+3. First boot of 1.55.0: the log should show `SAM3DS B55 PRESET normal
+   applied`. Later boots: `SAM3DS B55 PRESET normal kept`.
+4. Video Options: set PREFERENCES to Quality, apply. The log should show
+   `SAM3DS B55 PRESET quality applied` and `SETTINGS saved`. Close the
+   game from the HOME menu, boot again: Video Options must still say
+   Quality and the log must say `PRESET quality kept`. Set it back to
+   Normal. Do the same with one RENDERING OPTIONS value and one AUDIO
+   volume: both must survive a HOME close and reboot.
 5. Start Hatshepsut and play a minute. The log should show
    `SAM3DS B50 BRUSHLOAD done` and no `B53` lines at all. Look at water
-   and fire: they should still animate, just a little softer. Change
-   WATER AND FIRE from the pause menu's Options and check water changes
-   right away.
+   and fire: they should still animate, just a little softer. From the
+   pause menu, switch PREFERENCES between Speed and Quality and check
+   water and fire change.
 6. Double-tap X for NETRICSA: D-pad left/right, L/R, B to leave.
 
 ## Optional, before installing 1.55.0
@@ -71,10 +70,9 @@ the background log writer was the cause. Delete the file afterwards.
 2. Start Hatshepsut. It should load in about the time 1.52.0 took.
 3. Play a few minutes, open NETRICSA once, and note any slow spots,
    especially near water or fire and when entering new rooms.
-4. Try Options > DETAIL AND SPEED: put WATER AND FIRE and WALL LIGHTING on
-   Low somewhere slow and see if it is smoother. Your choices stay after
-   a reboot. To start over, delete `Sam3DSDetail.ini` (it sits next to
-   `PersistentSymbols.ini`, normally `sdmc:/sam3ds/data/Scripts/`).
+4. Try Video Options > PREFERENCES: Speed somewhere slow, to see if it
+   is smoother, and Quality to see the PC look. RENDERING OPTIONS and
+   ADVANCED OPTIONS changes now stay after a reboot too.
 5. Send back `build55-dotqa0.log`.
 
 ## Reading the log

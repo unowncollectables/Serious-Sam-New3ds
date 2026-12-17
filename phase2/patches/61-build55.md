@@ -62,8 +62,8 @@ draws. The port set some in B46/B47 (no dynamic shadows, no specular,
 reflection or detail model passes, cheaper model vertex path, no shadow
 blur). Build 55 adds four more in the same startup block in
 SeriousSam.cpp, run after the persistent symbols load. They are
-first-run defaults: the DETAIL AND SPEED menu below saves the player's
-choices and those win at the next boot. Each stays a console variable. None of them is read while
+now the Normal preset of Video Options > PREFERENCES (see below), not
+forced at every boot. Each stays a console variable. None of them is read while
 a level loads (the lightmap size is read in CShadowMap::Prepare when a
 wall is first drawn; shd_bCacheAll stays off), so the 1.52.0 load path
 is untouched. The stock values are the upstream defaults as published in
@@ -93,38 +93,55 @@ Left alone on purpose:
 
 The log line `SAM3DS B55 PERF ...` confirms they were applied.
 
-## DETAIL AND SPEED menu (Nate, Dec 17: "make the menus work for me")
+## The original Options menus now work (Nate, Dec 17)
 
-The settings above, and the older B46-B49 ones, are now pad choices in
-Options > DETAIL AND SPEED (`Menu.cpp`, new `C3DSDetailMenu`; button at
-big row 4 between AIM SENSITIVITY and NETWORK, which move down one row).
-Seven triggers, all wrap top to bottom:
+Nate: "i asked for the original menu to work not some next one added" and
+"just make sure they work". A short-lived DETAIL AND SPEED page (commit
+8b7c272) is gone again; Menu.cpp is the 1.54.0 copy plus save calls.
 
-| Row | Choices | Variables |
-|---|---|---|
-| WATER AND FIRE | Low/Medium/High | `tex_iEffectSize` 5/6/7 |
-| FIRE SMOOTHING | Off/On | `tex_iEffectFiltering` 0/4 |
-| WALL LIGHTING | Low/Medium/High | `shd_iStaticSize` 6/7/8 |
-| DISTANT DETAIL | Low/Normal | `wld_iDetailRemovingBias` 5/3 |
-| DYNAMIC SHADOWS | Off/On | `shd_iAllowDynamic` 0/1 |
-| MODEL SHINE | Off/On | `mdl_bRenderSpecular`, `mdl_bRenderReflection`, `mdl_bRenderDetail` 0/1 |
-| ENEMY DETAIL | Full/Reduced | `mdl_fLODMul` 1.0/2.0 |
+What was broken, and the fix:
 
-- `StartMenu` reads the live values, so the menu always shows what is in
-  effect (console changes included).
-- Each change runs its shell line at once and rewrites
-  `Scripts/Sam3DSDetail.ini` (all nine variables, one `x=v;` line each)
-  with `CTFileStream`. A separate file because the persistent symbols are
-  saved only on a clean quit, and the HOME menu close skips that.
-- Boot order in `SeriousSam.cpp`: B46/B47/B49 values, B55 values (both are
-  now first-run defaults only), then `Sam3DSDetailLoad()`, which includes
-  the saved file if it exists and logs one line,
-  `SAM3DS B55 DETAIL saved|defaults fx= fxblur= light= farbias=
-  dynshadows= shine= lodmul=`.
-- No level-load code touched. The file is read once at boot.
-- Not compiled against the engine (not in this repo). The new code was
-  syntax-checked with g++ against stand-in declarations of the engine
-  types it uses.
+1. **Video Options > PREFERENCES did nothing.** Stock `ApplyGLSettings()`
+   runs a `Scripts/GLSettings` preset matched to the PC card's renderer
+   name. Nothing matches citro3d (B45 log: no matching preferences,
+   adjustment disabled), so Speed/Normal/Quality changed nothing.
+   `Sam3DSApplyVideoPreset()` in SeriousSam.cpp is the 3DS stand-in. It
+   runs right after every `ApplyGLSettings()` (boot mode-set, Video
+   Options apply, the `ApplyRenderingPreferences()` shell call) with the
+   stock rule: apply when the preset is new or forced, otherwise keep
+   (so RENDERING / ADVANCED OPTIONS tweaks stay). Custom touches nothing.
+   The last applied preset is the persistent `sam3ds_iVideoPreset`.
+
+   | Variable | Speed | Normal | Quality (PC) |
+   |---|---|---|---|
+   | `shd_iAllowDynamic` | 0 | 0 | 1 |
+   | `mdl_bRenderSpecular`, `mdl_bRenderReflection`, `mdl_bRenderDetail` | 0 | 0 | 1 |
+   | `mdl_bFineQuality` | 0 | 0 | 1 |
+   | `shd_iFiltering` | 0 | 0 | 3 |
+   | `mdl_fLODMul` | 1.0 | 1.0 | 1.0 |
+   | `tex_iEffectSize` | 5 | 6 | 7 |
+   | `tex_iEffectFiltering` | 0 | 0 | 4 |
+   | `shd_iStaticSize` | 6 | 7 | 8 |
+   | `wld_iDetailRemovingBias` | 7 | 5 | 3 |
+
+   Normal is exactly what B46-B55 forced at boot. Quality's values are the
+   upstream PC defaults as published; they were not read from the pinned
+   engine file.
+2. **Options changes were undone at boot.** B46/B47/B49/B55 forced their
+   values after the persistent symbols loaded, every boot. That block is
+   now one `Sam3DSApplyVideoPreset(FALSE)`: Normal on the first 1.55.0
+   boot (`sam3ds_iVideoPreset` starts at -1), kept after that.
+3. **Settings were saved only on a clean quit.** `CGame::EndInternal`
+   stores `Scripts/PersistentSymbols.ini`; closing from HOME skips it.
+   `Sam3DSStoreSettings()` stores it after var-menu APPLY/R (RENDERING,
+   ADVANCED and GAME OPTIONS), Video Options apply or revert, Audio
+   apply, leaving the AUDIO page (sliders have no APPLY), and after a
+   preset. Log: `SAM3DS B55 SETTINGS saved (<why>)`.
+
+Not changed: B on a var page still cancels unapplied changes (the button
+reads CANCEL, as on PC); level-load code untouched. Not compiled against
+the engine; the new SeriousSam.cpp code was syntax-checked with g++
+against stand-in declarations.
 
 ## A quicker check, no rebuild
 

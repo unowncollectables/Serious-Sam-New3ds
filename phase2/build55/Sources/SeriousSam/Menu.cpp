@@ -18,6 +18,12 @@
 #include "VarList.h"
 #ifdef PLATFORM_3DS
 #include <Engine/Base/Sam3DSAimSensitivity.h>
+#ifdef PLATFORM_3DS
+// SAM3DS B55 (patch 61): SeriousSam.cpp. Writes Scripts/PersistentSymbols.ini
+// now. Stock only writes it on a clean quit, and closing from the HOME
+// menu skips that, so settings changed in the Options menus were lost.
+extern void Sam3DSStoreSettings(const char *strWhy);
+#endif
 #endif
 
 #if defined(PLATFORM_3DS)
@@ -474,43 +480,6 @@ COptionsMenu gmOptionsMenu;
 CMGTitle mgOptionsTitle;
 #ifdef PLATFORM_3DS
 static CMGButton mgAimSensitivityOptions;
-/* SAM3DS B55 (patch 61): DETAIL AND SPEED -- the engine's own detail
- * settings as pad menu choices. Each change applies at once and is
- * saved to Scripts/Sam3DSDetail.ini, which SeriousSam.cpp runs at
- * boot after the first-run defaults, so the player's choices stick
- * even when the game is closed from the HOME menu. */
-static CMGButton mgDetailOptions;
-class C3DSDetailMenu : public CGameMenu {
-public:
-  void Initialize_t(void);
-  void StartMenu(void);
-};
-static C3DSDetailMenu gm3DSDetailMenu;
-static CMGTitle   mgDetailTitle;
-static CMGTrigger mgDetailFx;
-static CMGTrigger mgDetailFxBlur;
-static CMGTrigger mgDetailLight;
-static CMGTrigger mgDetailFar;
-static CMGTrigger mgDetailDynShadows;
-static CMGTrigger mgDetailShine;
-static CMGTrigger mgDetailEnemies;
-static CTString astrDetailLowMedHigh[] = {
-  RADIOTRANS( "Low"),
-  RADIOTRANS( "Medium"),
-  RADIOTRANS( "High"),
-};
-static CTString astrDetailOffOn[] = {
-  RADIOTRANS( "Off"),
-  RADIOTRANS( "On"),
-};
-static CTString astrDetailLowNormal[] = {
-  RADIOTRANS( "Low"),
-  RADIOTRANS( "Normal"),
-};
-static CTString astrDetailFullReduced[] = {
-  RADIOTRANS( "Full"),
-  RADIOTRANS( "Reduced"),
-};
 #endif
 CMGButton mgVideoOptions;
 CMGButton mgAudioOptions;
@@ -899,6 +868,11 @@ void StopMenus( BOOL bGoToRoot /*=TRUE*/)
   CPrintF( "SAM3DS B21 STATE menus-stop root=%d mode=%d\n",
            (int)bGoToRoot, (int)_gmRunningGameMode);
   ClearThumbnail();
+#ifdef PLATFORM_3DS
+  if (pgmCurrentMenu==&gmAudioOptionsMenu && bMenuActive) {
+    Sam3DSStoreSettings("audio-leave");
+  }
+#endif
   if (pgmCurrentMenu!=NULL && bMenuActive) {
     pgmCurrentMenu->EndMenu();
   }
@@ -2106,6 +2080,9 @@ void RevertVideoSettings(void)
   // update the video mode
   extern void ApplyVideoMode(void);
   ApplyVideoMode();
+#ifdef PLATFORM_3DS
+  Sam3DSStoreSettings("video-revert");
+#endif
 
   // refresh buttons
   InitVideoOptionsButtons();
@@ -2148,6 +2125,11 @@ void ApplyVideoOptions(void)
   InitVideoOptionsButtons();
   UpdateVideoOptionsButtons(-1);
   
+#ifdef PLATFORM_3DS
+  // SAM3DS B55: PREFERENCES (Speed/Normal/Quality) was applied by
+  // StartNewMode above; keep it, and the rest of the page, across boots.
+  Sam3DSStoreSettings("video-apply");
+#endif
   // ask user to keep or restore
   if( bFullScreenMode) VideoConfirm();
 }
@@ -2203,6 +2185,9 @@ void ApplyAudioOptions(void)
 
   RefreshSoundFormat();
   snd_iFormat = _pSound->GetFormat();
+#ifdef PLATFORM_3DS
+  Sam3DSStoreSettings("audio-apply");
+#endif
 }
 
 void StartVideoOptionsMenu(void)
@@ -2413,12 +2398,6 @@ void InitializeMenus(void)
     gmAudioOptionsMenu.gm_strName="AudioOptions";
     gmAudioOptionsMenu.gm_pmgSelectedByDefault = &mgFrequencyTrigger;
     gmAudioOptionsMenu.gm_pgmParentMenu = &gmOptionsMenu;
-#ifdef PLATFORM_3DS
-    gm3DSDetailMenu.Initialize_t();
-    gm3DSDetailMenu.gm_strName="DetailAndSpeed";
-    gm3DSDetailMenu.gm_pmgSelectedByDefault = &mgDetailFx;
-    gm3DSDetailMenu.gm_pgmParentMenu = &gmOptionsMenu;
-#endif
 
     gmLevelsMenu.Initialize_t();
     gmLevelsMenu.gm_strName="Levels";
@@ -3023,6 +3002,13 @@ void ChangeToMenu( CGameMenu *pgmNewMenu)
   // auto-clear old thumbnail when going out of menu
   ClearThumbnail();
 
+#ifdef PLATFORM_3DS
+  // SAM3DS B55: the audio sliders change the volume at once with no
+  // APPLY, so save when the player leaves the AUDIO page.
+  if (pgmCurrentMenu==&gmAudioOptionsMenu && pgmNewMenu!=&gmAudioOptionsMenu) {
+    Sam3DSStoreSettings("audio-leave");
+  }
+#endif
   if( pgmCurrentMenu != NULL) {
     if (!pgmNewMenu->gm_bPopup) {
       pgmCurrentMenu->EndMenu();
@@ -4984,160 +4970,6 @@ void CCustomizeAxisMenu::EndMenu(void)
 }
 
 // ------------------------ COptionsMenu implementation
-#ifdef PLATFORM_3DS
-// ------------------------ SAM3DS B55: DETAIL AND SPEED menu
-static const CTFileName _fnmSam3DSDetail = CTString("Scripts\\Sam3DSDetail.ini");
-
-// Write every setting this menu controls, as shell lines, so the boot
-// include restores exactly what the player last chose.
-static void Sam3DSDetailSave(void)
-{
-  try {
-    CTFileStream strm;
-    strm.Create_t(_fnmSam3DSDetail);
-    strm.FPrintF_t("// Serious Sam 3DS: DETAIL AND SPEED menu choices (written by the game)\n");
-    strm.FPrintF_t("tex_iEffectSize=%d;\n",         (int)_pShell->GetINDEX("tex_iEffectSize"));
-    strm.FPrintF_t("tex_iEffectFiltering=%d;\n",    (int)_pShell->GetINDEX("tex_iEffectFiltering"));
-    strm.FPrintF_t("shd_iStaticSize=%d;\n",         (int)_pShell->GetINDEX("shd_iStaticSize"));
-    strm.FPrintF_t("wld_iDetailRemovingBias=%d;\n", (int)_pShell->GetINDEX("wld_iDetailRemovingBias"));
-    strm.FPrintF_t("shd_iAllowDynamic=%d;\n",       (int)_pShell->GetINDEX("shd_iAllowDynamic"));
-    strm.FPrintF_t("mdl_bRenderSpecular=%d;\n",     (int)_pShell->GetINDEX("mdl_bRenderSpecular"));
-    strm.FPrintF_t("mdl_bRenderReflection=%d;\n",   (int)_pShell->GetINDEX("mdl_bRenderReflection"));
-    strm.FPrintF_t("mdl_bRenderDetail=%d;\n",       (int)_pShell->GetINDEX("mdl_bRenderDetail"));
-    strm.FPrintF_t("mdl_fLODMul=%.1f;\n",           (double)_pShell->GetFLOAT("mdl_fLODMul"));
-    strm.Close();
-  } catch (char *strError) {
-    CPrintF("SAM3DS B55 DETAIL save failed: %s\n", strError);
-  }
-}
-
-// Boot (SeriousSam.cpp, after the first-run defaults): run the saved
-// choices, if the player ever changed one. Not part of any level load.
-void Sam3DSDetailLoad(void)
-{
-  BOOL bSaved = FALSE;
-  try {
-    CTFileStream strm;
-    strm.Open_t(_fnmSam3DSDetail);
-    strm.Close();
-    bSaved = TRUE;
-  } catch (char *) {
-    bSaved = FALSE;
-  }
-  if (bSaved) {
-    _pShell->Execute(CTString("include \"")+_fnmSam3DSDetail+"\";");
-  }
-  CPrintF("SAM3DS B55 DETAIL %s fx=%d fxblur=%d light=%d farbias=%d dynshadows=%d shine=%d lodmul=%g\n",
-          bSaved ? "saved" : "defaults",
-          (int)_pShell->GetINDEX("tex_iEffectSize"), (int)_pShell->GetINDEX("tex_iEffectFiltering"),
-          (int)_pShell->GetINDEX("shd_iStaticSize"), (int)_pShell->GetINDEX("wld_iDetailRemovingBias"),
-          (int)_pShell->GetINDEX("shd_iAllowDynamic"), (int)_pShell->GetINDEX("mdl_bRenderSpecular"),
-          (double)_pShell->GetFLOAT("mdl_fLODMul"));
-}
-
-static void Sam3DSDetailSet(const char *strCmd)
-{
-  _pShell->Execute(strCmd);
-  Sam3DSDetailSave();
-}
-static void ChangeDetailFx(INDEX iNew)
-{ // Low/Medium/High = 32/64/128 texels
-  static const char *astr[] = { "tex_iEffectSize=5;", "tex_iEffectSize=6;", "tex_iEffectSize=7;" };
-  Sam3DSDetailSet(astr[Clamp(iNew, (INDEX)0, (INDEX)2)]);
-}
-static void ChangeDetailFxBlur(INDEX iNew)
-{
-  Sam3DSDetailSet(iNew ? "tex_iEffectFiltering=4;" : "tex_iEffectFiltering=0;");
-}
-static void ChangeDetailLight(INDEX iNew)
-{ // Low/Medium/High = 64/128/256 texels per wall lightmap
-  static const char *astr[] = { "shd_iStaticSize=6;", "shd_iStaticSize=7;", "shd_iStaticSize=8;" };
-  Sam3DSDetailSet(astr[Clamp(iNew, (INDEX)0, (INDEX)2)]);
-}
-static void ChangeDetailFar(INDEX iNew)
-{
-  Sam3DSDetailSet(iNew ? "wld_iDetailRemovingBias=3;" : "wld_iDetailRemovingBias=5;");
-}
-static void ChangeDetailDynShadows(INDEX iNew)
-{
-  Sam3DSDetailSet(iNew ? "shd_iAllowDynamic=1;" : "shd_iAllowDynamic=0;");
-}
-static void ChangeDetailShine(INDEX iNew)
-{
-  Sam3DSDetailSet(iNew
-    ? "mdl_bRenderSpecular=1; mdl_bRenderReflection=1; mdl_bRenderDetail=1;"
-    : "mdl_bRenderSpecular=0; mdl_bRenderReflection=0; mdl_bRenderDetail=0;");
-}
-static void ChangeDetailEnemies(INDEX iNew)
-{
-  Sam3DSDetailSet(iNew ? "mdl_fLODMul=2.0;" : "mdl_fLODMul=1.0;");
-}
-
-void StartDetailMenuFromOptions(void)
-{
-  gm3DSDetailMenu.gm_pgmParentMenu = &gmOptionsMenu;
-  ChangeToMenu( &gm3DSDetailMenu);
-}
-
-void C3DSDetailMenu::Initialize_t(void)
-{
-  mgDetailTitle.mg_boxOnScreen = BoxTitle();
-  mgDetailTitle.mg_strText = TRANS("DETAIL AND SPEED");
-  gm_lhGadgets.AddTail( mgDetailTitle.mg_lnNode);
-
-  TRIGGER_MG(mgDetailFx, 0, mgDetailEnemies, mgDetailFxBlur, TRANS("WATER AND FIRE"), astrDetailLowMedHigh);
-  mgDetailFx.mg_strTip = TRANS("animated water, fire and lava size; lower is faster");
-  mgDetailFx.mg_pOnTriggerChange = ChangeDetailFx;
-
-  TRIGGER_MG(mgDetailFxBlur, 1, mgDetailFx, mgDetailLight, TRANS("FIRE SMOOTHING"), astrDetailOffOn);
-  mgDetailFxBlur.mg_strTip = TRANS("blur on fire and lava; off is faster");
-  mgDetailFxBlur.mg_pOnTriggerChange = ChangeDetailFxBlur;
-
-  TRIGGER_MG(mgDetailLight, 2, mgDetailFxBlur, mgDetailFar, TRANS("WALL LIGHTING"), astrDetailLowMedHigh);
-  mgDetailLight.mg_strTip = TRANS("lighting detail on walls; lower cuts the hitch in new rooms");
-  mgDetailLight.mg_pOnTriggerChange = ChangeDetailLight;
-
-  TRIGGER_MG(mgDetailFar, 3, mgDetailLight, mgDetailDynShadows, TRANS("DISTANT DETAIL"), astrDetailLowNormal);
-  mgDetailFar.mg_strTip = TRANS("fine texture on far walls; low is faster");
-  mgDetailFar.mg_pOnTriggerChange = ChangeDetailFar;
-
-  TRIGGER_MG(mgDetailDynShadows, 4, mgDetailFar, mgDetailShine, TRANS("DYNAMIC SHADOWS"), astrDetailOffOn);
-  mgDetailDynShadows.mg_strTip = TRANS("shadows from gunfire and explosions; on is much slower");
-  mgDetailDynShadows.mg_pOnTriggerChange = ChangeDetailDynShadows;
-
-  TRIGGER_MG(mgDetailShine, 5, mgDetailDynShadows, mgDetailEnemies, TRANS("MODEL SHINE"), astrDetailOffOn);
-  mgDetailShine.mg_strTip = TRANS("shine and reflections on weapons and enemies; off is faster");
-  mgDetailShine.mg_pOnTriggerChange = ChangeDetailShine;
-
-  TRIGGER_MG(mgDetailEnemies, 6, mgDetailShine, mgDetailFx, TRANS("ENEMY DETAIL"), astrDetailFullReduced);
-  mgDetailEnemies.mg_strTip = TRANS("reduced switches far enemies to simpler models sooner");
-  mgDetailEnemies.mg_pOnTriggerChange = ChangeDetailEnemies;
-}
-
-void C3DSDetailMenu::StartMenu(void)
-{
-  // show what is in effect now (first-run defaults, saved choices or
-  // anything typed in the console)
-  const INDEX iFx = _pShell->GetINDEX("tex_iEffectSize");
-  mgDetailFx.mg_iSelected = (iFx<=5) ? 0 : (iFx==6 ? 1 : 2);
-  mgDetailFxBlur.mg_iSelected = (_pShell->GetINDEX("tex_iEffectFiltering")!=0) ? 1 : 0;
-  const INDEX iLight = _pShell->GetINDEX("shd_iStaticSize");
-  mgDetailLight.mg_iSelected = (iLight<=6) ? 0 : (iLight==7 ? 1 : 2);
-  mgDetailFar.mg_iSelected = (_pShell->GetINDEX("wld_iDetailRemovingBias")>=5) ? 0 : 1;
-  mgDetailDynShadows.mg_iSelected = (_pShell->GetINDEX("shd_iAllowDynamic")!=0) ? 1 : 0;
-  mgDetailShine.mg_iSelected = (_pShell->GetINDEX("mdl_bRenderSpecular")!=0) ? 1 : 0;
-  mgDetailEnemies.mg_iSelected = (_pShell->GetFLOAT("mdl_fLODMul")>1.5f) ? 1 : 0;
-  mgDetailFx.ApplyCurrentSelection();
-  mgDetailFxBlur.ApplyCurrentSelection();
-  mgDetailLight.ApplyCurrentSelection();
-  mgDetailFar.ApplyCurrentSelection();
-  mgDetailDynShadows.ApplyCurrentSelection();
-  mgDetailShine.ApplyCurrentSelection();
-  mgDetailEnemies.ApplyCurrentSelection();
-  CGameMenu::StartMenu();
-}
-#endif
-
 void COptionsMenu::Initialize_t(void)
 {
   // intialize options menu
@@ -5182,17 +5014,6 @@ void COptionsMenu::Initialize_t(void)
   mgAimSensitivityOptions.mg_pActivatedFunction=&StartControlsMenuFromOptions;
   mgPlayerProfileOptions.mg_pmgDown=&mgAimSensitivityOptions;
   gm_lhGadgets.AddTail(mgAimSensitivityOptions.mg_lnNode);
-
-  // SAM3DS B55: DETAIL AND SPEED, between AIM SENSITIVITY and NETWORK
-  mgDetailOptions.mg_bfsFontSize=BFS_LARGE;
-  mgDetailOptions.mg_boxOnScreen=BoxBigRow(4.0f);
-  mgDetailOptions.mg_strText=TRANS("DETAIL AND SPEED");
-  mgDetailOptions.mg_strTip=TRANS("trade picture detail for frame rate");
-  mgDetailOptions.mg_pmgUp=&mgAimSensitivityOptions;
-  mgDetailOptions.mg_pmgDown=&mgNetworkOptions;
-  mgDetailOptions.mg_pActivatedFunction=&StartDetailMenuFromOptions;
-  mgAimSensitivityOptions.mg_pmgDown=&mgDetailOptions;
-  gm_lhGadgets.AddTail(mgDetailOptions.mg_lnNode);
 #endif
 
   mgNetworkOptions.mg_bfsFontSize = BFS_LARGE;
@@ -5222,10 +5043,10 @@ void COptionsMenu::Initialize_t(void)
   gm_lhGadgets.AddTail( mgAddonOptions.mg_lnNode);
   mgAddonOptions.mg_pActivatedFunction = &StartAddonsLoadMenu;
 #ifdef PLATFORM_3DS
-  mgNetworkOptions.mg_pmgUp=&mgDetailOptions;
-  mgNetworkOptions.mg_boxOnScreen=BoxBigRow(5.0f);
-  mgCustomOptions.mg_boxOnScreen=BoxBigRow(6.0f);
-  mgAddonOptions.mg_boxOnScreen=BoxBigRow(7.0f);
+  mgNetworkOptions.mg_pmgUp=&mgAimSensitivityOptions;
+  mgNetworkOptions.mg_boxOnScreen=BoxBigRow(4.0f);
+  mgCustomOptions.mg_boxOnScreen=BoxBigRow(5.0f);
+  mgAddonOptions.mg_boxOnScreen=BoxBigRow(6.0f);
 #endif
 }
 
@@ -5657,6 +5478,11 @@ void CLevelsMenu::StartMenu(void)
 void VarApply(void)
 {
   FlushVarSettings(TRUE);
+#ifdef PLATFORM_3DS
+  // SAM3DS B55: RENDERING OPTIONS, ADVANCED OPTIONS and GAME OPTIONS
+  // values set by APPLY (or R) are kept across boots.
+  Sam3DSStoreSettings("options-apply");
+#endif
   gmVarMenu.EndMenu();
   gmVarMenu.StartMenu();
 }

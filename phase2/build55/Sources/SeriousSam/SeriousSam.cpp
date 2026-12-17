@@ -327,9 +327,87 @@ static void PlayDemo(void* pArgs)
   LSLoadDemo(fnDemo);
 }
 
+#ifdef PLATFORM_3DS
+/* SAM3DS B55 (patch 61): make the original Options menus work.
+ *
+ * 1) Video Options > PREFERENCES (Speed / Normal / Quality / Custom)
+ *    sets sam_iVideoSetup, and stock ApplyGLSettings() then runs the
+ *    matching Scripts/GLSettings preset for the detected card. On this
+ *    port no GLSettings entry matches the citro3d renderer (B45 log:
+ *    "No matching preferences found! Automatic adjustment disabled!"),
+ *    so PREFERENCES changed nothing. Sam3DSApplyVideoPreset() is the
+ *    3DS stand-in, called right after every ApplyGLSettings() with the
+ *    same rule: a preset is applied when it is new or forced, and kept
+ *    (with any RENDERING / ADVANCED OPTIONS tweaks on top) otherwise.
+ *    Custom never touches anything.
+ *
+ * 2) Builds 46-55 forced their lighter values at every boot, after the
+ *    persistent symbols load, so whatever the player set in RENDERING
+ *    OPTIONS or ADVANCED OPTIONS was undone at the next boot. Those
+ *    values are now the Normal preset: applied once (first boot of
+ *    1.55.0, sam3ds_iVideoPreset still -1) and whenever the player
+ *    picks Normal again.
+ *
+ * 3) Stock saves the persistent symbols only on a clean quit; closing
+ *    from the HOME menu skips it. Sam3DSStoreSettings() writes the file
+ *    when an Options page applies (Menu.cpp) and after a preset. */
+INDEX sam3ds_iVideoPreset = -1;   // persistent: last preset applied
+
+void Sam3DSStoreSettings(const char *strWhy)
+{
+  try {
+    _pShell->StorePersistentSymbols(CTString("Scripts\\PersistentSymbols.ini"));
+    CPrintF("SAM3DS B55 SETTINGS saved (%s)\n", strWhy);
+  } catch (char *strError) {
+    CPrintF("SAM3DS B55 SETTINGS save failed (%s): %s\n", strWhy, strError);
+  }
+}
+
+static void Sam3DSApplyVideoPreset(BOOL bForce)
+{
+  const INDEX iSetup = Clamp(sam_iVideoSetup, (INDEX)0, (INDEX)3);
+  static const char *astrName[] = { "speed", "normal", "quality", "custom" };
+  if (iSetup==3) {
+    // Custom: the player's own RENDERING / ADVANCED OPTIONS values
+    sam3ds_iVideoPreset = 3;
+    CPrintF("SAM3DS B55 PRESET custom (nothing changed)\n");
+    return;
+  }
+  if (!bForce && iSetup==sam3ds_iVideoPreset) {
+    CPrintF("SAM3DS B55 PRESET %s kept\n", astrName[iSetup]);
+    return;
+  }
+  static const char *astrPreset[] = {
+    // 0 Speed: Normal, plus smaller water/fire and wall lighting and
+    //   earlier removal of the fine detail layer on far walls.
+    "shd_iAllowDynamic=0; mdl_bRenderSpecular=0; mdl_bRenderReflection=0;"
+    " mdl_bRenderDetail=0; mdl_bFineQuality=0; shd_iFiltering=0; mdl_fLODMul=1.0;"
+    " tex_iEffectSize=5; tex_iEffectFiltering=0; shd_iStaticSize=6;"
+    " wld_iDetailRemovingBias=7;",
+    // 1 Normal: exactly what Builds 46-55 forced at boot.
+    "shd_iAllowDynamic=0; mdl_bRenderSpecular=0; mdl_bRenderReflection=0;"
+    " mdl_bRenderDetail=0; mdl_bFineQuality=0; shd_iFiltering=0; mdl_fLODMul=1.0;"
+    " tex_iEffectSize=6; tex_iEffectFiltering=0; shd_iStaticSize=7;"
+    " wld_iDetailRemovingBias=5;",
+    // 2 Quality: the PC defaults for these variables (upstream values).
+    "shd_iAllowDynamic=1; mdl_bRenderSpecular=1; mdl_bRenderReflection=1;"
+    " mdl_bRenderDetail=1; mdl_bFineQuality=1; shd_iFiltering=3; mdl_fLODMul=1.0;"
+    " tex_iEffectSize=7; tex_iEffectFiltering=4; shd_iStaticSize=8;"
+    " wld_iDetailRemovingBias=3;",
+  };
+  _pShell->Execute(astrPreset[iSetup]);
+  sam3ds_iVideoPreset = iSetup;
+  CPrintF("SAM3DS B55 PRESET %s applied\n", astrName[iSetup]);
+  Sam3DSStoreSettings("preset");
+}
+#endif // PLATFORM_3DS
+
 static void ApplyRenderingPreferences(void)
 {
   ApplyGLSettings(TRUE);
+#ifdef PLATFORM_3DS
+  Sam3DSApplyVideoPreset(TRUE);
+#endif
 }
 
 void ApplyVideoMode(void)
@@ -1189,6 +1267,7 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
   _pShell->DeclareSymbol("persistent user FLOAT sam3ds_fTouchAimSpeed;", (void *)&sam3ds_fTouchAimSpeed);
   _pShell->DeclareSymbol("persistent user INDEX sam3ds_iCStickAimPercent;", (void *)&sam3ds_iCStickAimPercent);
   _pShell->DeclareSymbol("user INDEX sam3ds_iTracePad;", (void *)&sam3ds_iTracePad);
+  _pShell->DeclareSymbol("persistent user INDEX sam3ds_iVideoPreset;", (void *)&sam3ds_iVideoPreset);
 #endif
   InitializeGame();
   _pNetwork->md_strGameID = sam_strGameName;
@@ -1238,61 +1317,17 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
   // init gl settings module
   InitGLSettings();
 #ifdef PLATFORM_3DS
-  /* SAM3DS B46 (patch 53, FPS item 3): handheld render budget. No
-   * GLSettings preset ever applies on this port (GLSettings.lst is
-   * absent, B45 log), so the engine ran its PC defaults. B45 played
-   * a full level at a median 49 ms/frame, with the worst windows in
-   * combat. These switch off the costliest extras that a 400x240
-   * screen barely shows: dynamic-light shadow maps (rebuilt and
-   * re-uploaded on every muzzle flash / explosion), the extra
-   * model passes (specular, reflection, detail), and switch model
-   * LODs down twice as soon. Applied after the persistent symbols
-   * load, so it holds every boot; each is still a console var. */
-  _pShell->Execute(
-    "shd_iAllowDynamic=0; mdl_bRenderSpecular=0; mdl_bRenderReflection=0;"
-    " mdl_bRenderDetail=0; mdl_fLODMul=2.0;");
-  CPrintF("SAM3DS B46 PERF shd_iAllowDynamic=0 mdl_bRenderSpecular=0 mdl_bRenderReflection=0 mdl_bRenderDetail=0 mdl_fLODMul=2.0\n");
-  /* SAM3DS B47 (patch 54, item 4): two more CPU-side cuts. B46's
-   * frame is CPU-bound in the renderer (scene 17-24 ms, GPU ~6 ms).
-   * mdl_bFineQuality=0 lets the model renderer use the cheaper
-   * vertex path; shd_iFiltering=0 skips the CPU blur applied to
-   * every static shadow map as it is built (shadow edges get a
-   * little harder, invisible at 400x240). */
-  _pShell->Execute( "mdl_bFineQuality=0; shd_iFiltering=0;");
-  CPrintF("SAM3DS B47 PERF mdl_bFineQuality=0 shd_iFiltering=0\n");
-  /* SAM3DS B49: Nate saw enemies stay in low LOD until he was in
-   * their faces. B46's mdl_fLODMul=2.0 is undone (stock 1.0): B47's
-   * RSPLIT measured ALL model rendering at ~1.6 ms of a ~45 ms frame,
-   * so the LOD cut bought almost nothing. */
-  _pShell->Execute( "mdl_fLODMul=1.0;");
-  CPrintF("SAM3DS B49 PERF mdl_fLODMul=1.0 (full-detail enemies)\n");
-  /* SAM3DS B55 (patch 61): the engine's own detail settings, turned
-   * down where a 400x240 screen can't show the difference. All are
-   * stock Serious Engine console variables, applied after the
-   * persistent symbols load (like B46). Together with the B46-B49
-   * values above they are only FIRST-RUN DEFAULTS: Sam3DSDetailLoad()
-   * then runs Scripts/Sam3DSDetail.ini, which the Options > DETAIL AND
-   * SPEED menu (Menu.cpp) writes on every change, so the player's own
-   * choices win from the next boot on. None of them is read
-   * while a level loads; they act when a frame is drawn.
-   *  - tex_iEffectSize 7->6: water, fire, lava and plasma are redrawn
-   *    on the CPU every game tick while on screen; 64x64 instead of
-   *    128x128 is a quarter of that work and of each re-upload.
-   *  - tex_iEffectFiltering 4->0: skip the CPU blur pass on fire,
-   *    lava and plasma after each redraw (water is never blurred).
-   *  - shd_iStaticSize 8->7: each wall's lightmap is built at most
-   *    128x128 instead of 256x256 the first time it comes into view,
-   *    a quarter of the CPU and upload per new room (a hitch source
-   *    when turning into a new area). Lighting is slightly softer.
-   *  - wld_iDetailRemovingBias 3->5: the extra fine-detail texture
-   *    layer on walls and floors is dropped once it is two mip levels
-   *    blurrier, so distant surfaces cost one pass less on the CPU. */
-  _pShell->Execute(
-    "tex_iEffectSize=6; tex_iEffectFiltering=0;"
-    " shd_iStaticSize=7; wld_iDetailRemovingBias=5;");
-  CPrintF("SAM3DS B55 PERF tex_iEffectSize=6 tex_iEffectFiltering=0 shd_iStaticSize=7 wld_iDetailRemovingBias=5\n");
-  { extern void Sam3DSDetailLoad(void);
-    Sam3DSDetailLoad(); } // saved DETAIL AND SPEED choices, if any
+  /* SAM3DS B46-B55: the handheld render budget (dynamic shadows and
+   * extra model passes off, cheaper model vertex path, no shadow-map
+   * blur, B49 full-detail enemies, B55 smaller water/fire and wall
+   * lighting, earlier far-detail removal) used to be forced here at
+   * every boot, which undid the player's Options choices. It is now
+   * the Normal preset of Video Options > PREFERENCES, applied once on
+   * the first 1.55.0 boot and kept until the player picks another
+   * preset (Sam3DSApplyVideoPreset, called after every ApplyGLSettings,
+   * including the boot mode-set below). Nothing here is read while a
+   * level loads except mdl_bFineQuality, which B47 already set at boot. */
+  Sam3DSApplyVideoPreset(FALSE);
   { extern unsigned int _sam3ds_uFpscrBoot;
     unsigned int uNow; __asm__ __volatile__( "vmrs %0, fpscr" : "=r"(uNow));
     CPrintF("SAM3DS B48 FPSCR boot=%08x now=%08x (FZ|DN = runfast)\n", _sam3ds_uFpscrBoot, uNow); }
@@ -3002,6 +3037,9 @@ void StartNewMode( enum GfxAPIType eGfxAPI, INDEX iAdapter, PIX pixSizeI, PIX pi
 
   // apply 3D-acc settings
   ApplyGLSettings(FALSE);
+#ifdef PLATFORM_3DS
+  Sam3DSApplyVideoPreset(FALSE);   // see above: the 3DS PREFERENCES
+#endif
 
   // remember time of mode setting
   _tmDisplayModeChanged = _pTimer->GetRealTimeTick();
