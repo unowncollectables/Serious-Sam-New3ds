@@ -1275,3 +1275,16 @@ reading. devkitARM now runs in the cloud via Docker, but the upstream
 engine is out of reach, so not compiled; the socket function compiled
 alone. Record: phase2/patches/60-build54.md. Card:
 builds/test-card-build54.md.
+
+## Dec 17 — Build 55 (patch 61, v1.55.0): level load fix (Claude, source only)
+
+1.54.0 (Ghost's compile of cefc823) passed Azahar but on Nate's New 3DS a
+level load slowed brush by brush (11.3 s for a 2 KB brush at 357/449)
+and never finished. The five files Ghost added to build52 are
+byte-identical to 1.52.0's build51 copies, and packaging is unchanged, so
+the only runtime change since 1.52.0 that runs during a load is B53's
+async log writer thread. B55 backs out every B53 engine change (Console,
+Memory, Texture, Gfx_CTR SPIKE/FRAME) to the 1.52.0 copies and keeps B54's
+pad menus, NETRICSA pad and lazy sockets. No-rebuild check: 1.54.0 with
+sdmc:/sam3ds/synclog.txt. Record: phase2/patches/61-build55.md. Card:
+builds/test-card-build55.md.
