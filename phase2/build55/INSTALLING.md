@@ -39,5 +39,7 @@ sdmc:/sam3ds/data/
 The five archives, levels and controls file come from the PC copy. If no
 `PersistentSymbols.ini` exists yet, use the repository's
 [starter settings](../../phase1/patches/PersistentSymbols.build1.ini).
-Do not overwrite an existing settings file. Then install the application
+Do not overwrite an existing settings file. From 1.55.0 the game also writes
+`Scripts/Sam3DSDetail.ini` there when you change Options > DETAIL AND
+SPEED; delete it to go back to the default detail settings. Then install the application
 CIA and choose The First Encounter.

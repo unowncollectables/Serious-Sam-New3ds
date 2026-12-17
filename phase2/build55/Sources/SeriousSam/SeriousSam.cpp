@@ -1269,8 +1269,11 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
   /* SAM3DS B55 (patch 61): the engine's own detail settings, turned
    * down where a 400x240 screen can't show the difference. All are
    * stock Serious Engine console variables, applied after the
-   * persistent symbols load (like B46), so they hold every boot and
-   * each can still be changed in the console. None of them is read
+   * persistent symbols load (like B46). Together with the B46-B49
+   * values above they are only FIRST-RUN DEFAULTS: Sam3DSDetailLoad()
+   * then runs Scripts/Sam3DSDetail.ini, which the Options > DETAIL AND
+   * SPEED menu (Menu.cpp) writes on every change, so the player's own
+   * choices win from the next boot on. None of them is read
    * while a level loads; they act when a frame is drawn.
    *  - tex_iEffectSize 7->6: water, fire, lava and plasma are redrawn
    *    on the CPU every game tick while on screen; 64x64 instead of
@@ -1288,6 +1291,8 @@ BOOL Init( HINSTANCE hInstance, int nCmdShow, CTString strCmdLine)
     "tex_iEffectSize=6; tex_iEffectFiltering=0;"
     " shd_iStaticSize=7; wld_iDetailRemovingBias=5;");
   CPrintF("SAM3DS B55 PERF tex_iEffectSize=6 tex_iEffectFiltering=0 shd_iStaticSize=7 wld_iDetailRemovingBias=5\n");
+  { extern void Sam3DSDetailLoad(void);
+    Sam3DSDetailLoad(); } // saved DETAIL AND SPEED choices, if any
   { extern unsigned int _sam3ds_uFpscrBoot;
     unsigned int uNow; __asm__ __volatile__( "vmrs %0, fpscr" : "=r"(uNow));
     CPrintF("SAM3DS B48 FPSCR boot=%08x now=%08x (FZ|DN = runfast)\n", _sam3ds_uFpscrBoot, uNow); }

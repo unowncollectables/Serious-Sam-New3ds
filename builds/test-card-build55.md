@@ -18,16 +18,25 @@ log is just as useful to send back.
   takes out every Build 53 engine change (the background log writer, the
   SPIKE/FRAME lines, the fx timing and the fxlow.txt and synclog.txt
   switches), so logging works exactly as in 1.52.0.
-- **Lighter detail settings** (the game's own, applied at every boot):
-  - Water, fire, lava and plasma drawn at 64x64 instead of 128x128
-    (`tex_iEffectSize=6`). Expected to help most near water or fire.
-  - No blur pass on fire, lava and plasma (`tex_iEffectFiltering=0`).
-  - Wall lighting built at most 128x128 (`shd_iStaticSize=7`). Expected to
-    cut the hitch when you turn into a new room. Lighting looks slightly
-    softer.
-  - Fine detail texture on distant walls dropped a little sooner
-    (`wld_iDetailRemovingBias=5`).
-  - Each can be put back in the console, e.g. `tex_iEffectSize=7`.
+- **New menu: Options > DETAIL AND SPEED.** The game's own detail
+  settings as pad choices. Up/down picks a row, left/right changes it, B
+  goes back. Each change takes effect at once and is saved to
+  `Scripts/Sam3DSDetail.ini`, so it stays after a reboot. The defaults
+  below apply only until you change something.
+
+  | Row | Choices | Default | What it does |
+  |---|---|---|---|
+  | WATER AND FIRE | Low / Medium / High | Medium | Size of animated water, fire, lava (`tex_iEffectSize` 5/6/7). Lower is faster near them. |
+  | FIRE SMOOTHING | Off / On | Off | Blur pass on fire and lava (`tex_iEffectFiltering` 0/4). |
+  | WALL LIGHTING | Low / Medium / High | Medium | Lighting detail on walls (`shd_iStaticSize` 6/7/8). Lower cuts the hitch turning into a new room. |
+  | DISTANT DETAIL | Low / Normal | Low | Fine texture on far walls (`wld_iDetailRemovingBias` 5/3). |
+  | DYNAMIC SHADOWS | Off / On | Off | Shadows from gunfire and explosions (`shd_iAllowDynamic`). On is much slower. |
+  | MODEL SHINE | Off / On | Off | Shine and reflections on weapons and enemies. |
+  | ENEMY DETAIL | Full / Reduced | Full | Reduced switches far enemies to simpler models sooner (`mdl_fLODMul` 2.0). |
+
+  The menu shows what is in effect now, including anything typed in the
+  console. High/On on everything is the PC look; the defaults are the
+  1.54.0 look plus the four lighter settings.
 - **Kept from 1.54.0:** R applies in the option menus, NETRICSA D-pad
   left/right and L/R, network sockets start when you open NETWORK.
 
@@ -36,11 +45,19 @@ log is just as useful to send back.
 1. Build with the 1.55.0 steps; the CIA must be
    `Serious-Sam-Dot-QA-1.55.0.cia`.
 2. Boot to the menu, change one Advanced option with the D-pad, press R.
-3. The log should show `SAM3DS B55 PERF tex_iEffectSize=6 ...` at boot.
-4. Start Hatshepsut and play a minute. The log should show
+3. The log should show `SAM3DS B55 PERF tex_iEffectSize=6 ...` and then
+   `SAM3DS B55 DETAIL defaults ...` at boot (first run, no saved file).
+4. Options > DETAIL AND SPEED: walk every row with up/down (it wraps from
+   the last row to the first), change each with left/right, back out with
+   B. Set WATER AND FIRE to High, quit, boot again, reopen the menu: it
+   must still say High, and the log must say `SAM3DS B55 DETAIL saved
+   fx=7 ...`. Set it back to Medium.
+5. Start Hatshepsut and play a minute. The log should show
    `SAM3DS B50 BRUSHLOAD done` and no `B53` lines at all. Look at water
-   and fire: they should still animate, just a little softer.
-5. Double-tap X for NETRICSA: D-pad left/right, L/R, B to leave.
+   and fire: they should still animate, just a little softer. Change
+   WATER AND FIRE from the pause menu's Options and check water changes
+   right away.
+6. Double-tap X for NETRICSA: D-pad left/right, L/R, B to leave.
 
 ## Optional, before installing 1.55.0
 
@@ -54,7 +71,11 @@ the background log writer was the cause. Delete the file afterwards.
 2. Start Hatshepsut. It should load in about the time 1.52.0 took.
 3. Play a few minutes, open NETRICSA once, and note any slow spots,
    especially near water or fire and when entering new rooms.
-4. Send back `build55-dotqa0.log`.
+4. Try Options > DETAIL AND SPEED: put WATER AND FIRE and WALL LIGHTING on
+   Low somewhere slow and see if it is smoother. Your choices stay after
+   a reboot. To start over, delete `Sam3DSDetail.ini` (it sits next to
+   `PersistentSymbols.ini`, normally `sdmc:/sam3ds/data/Scripts/`).
+5. Send back `build55-dotqa0.log`.
 
 ## Reading the log
 

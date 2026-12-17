@@ -1292,3 +1292,9 @@ Same build, added on Nate's ask (use the game's own detail settings):
 tex_iEffectSize=6, tex_iEffectFiltering=0, shd_iStaticSize=7,
 wld_iDetailRemovingBias=5, set in SeriousSam.cpp's startup PERF block;
 none is read during a level load.
+
+- Dec 17 (later): Nate asked for the detail settings in the menus. Added
+  Options > DETAIL AND SPEED (7 pad rows, applies at once, saved to
+  `Scripts/Sam3DSDetail.ini`, loaded at boot after the defaults). B46-B55
+  boot values are now first-run defaults only. Patch 61 and the 1.55.0
+  test card updated. Not compiled.
