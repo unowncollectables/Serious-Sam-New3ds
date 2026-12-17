@@ -1,4 +1,4 @@
-# Patch 61 — Serious Sam Build 55 (v1.55.0): level load fix, 1.52.0 logging back
+# Patch 61 — Serious Sam Build 55 (v1.55.0): level load fix, 1.52.0 logging back, lighter detail settings
 
 Status: **source only, not compiled, not run in Azahar.** Every engine
 file in this overlay is a byte-for-byte copy of the file 1.52.0 shipped
@@ -51,7 +51,46 @@ Build 53 engine change and runs the logging exactly as 1.52.0 did.
   Build 54 `Sam3DSNetEnsureSockets` block. No SPIKE or FRAME lines.
 - `Engine/Base/Sam3DSBuild.h`: build 55 (CIA raw version 1904, log
   `build55-dotqa0.log`).
+- `SeriousSam/SeriousSam.cpp`: the build52 copy plus one block of
+  lighter detail settings (below).
 - Menu.cpp and Computer.cpp ride unchanged from build54.
+
+## Lighter detail settings (Nate, Dec 17: use the game's own settings)
+
+Serious Engine already has console variables for how much detail it
+draws. The port set some in B46/B47 (no dynamic shadows, no specular,
+reflection or detail model passes, cheaper model vertex path, no shadow
+blur). Build 55 adds four more in the same startup block in
+SeriousSam.cpp, run after the persistent symbols load, so they hold
+every boot and each stays a console variable. None of them is read while
+a level loads (the lightmap size is read in CShadowMap::Prepare when a
+wall is first drawn; shd_bCacheAll stays off), so the 1.52.0 load path
+is untouched. The stock values are the upstream defaults as published in
+Croteam's source; the pinned engine file (GfxLibrary.cpp) is outside
+this session's repository access, so they weren't read from it.
+
+| Setting | Stock | 3DS | What it saves | Expected effect |
+|---|---|---|---|---|
+| `tex_iEffectSize` | 7 (128x128) | 6 (64x64) | Water, fire, lava and plasma are redrawn on the CPU every game tick while on screen, then re-uploaded. A quarter of the work. | **Biggest**, in spots with water or fire. |
+| `tex_iEffectFiltering` | 4 | 0 | The CPU blur pass on fire, lava and plasma after each redraw (water is never blurred). | Medium, same spots. Fire looks a little crisper. |
+| `shd_iStaticSize` | 8 (256x256) | 7 (128x128) | Each wall's lightmap is built and uploaded the first time it comes into view. A quarter of the CPU per new room. | **Second biggest**, for the hitch when turning into a new area. Lighting slightly softer. |
+| `wld_iDetailRemovingBias` | 3 | 5 | The extra fine-detail texture layer on walls is dropped two mip levels sooner, one CPU pass less per distant surface. | Small to medium in big outdoor levels. |
+
+Left alone on purpose:
+- Mirrors (`wld_bRenderMirrors=0` paints mirrors solid gray in this
+  engine, which breaks the look).
+- Texture sizes (`tex_iNormalSize`, `sam_iTexMaxLevel0`): read while a
+  level loads, and the port already caps them.
+- Sound: already mixing at 11 kHz (log `AUDIOLIFE freq=11025`).
+- Lens flares: the 3DS renderer doesn't read the depth buffer for them,
+  so they cost almost nothing.
+- Weather particles (`gfx_fEnvParticlesDensity`): declared by the player
+  entity class, which may not exist yet at startup, so setting it there
+  could silently do nothing.
+- Model detail (`mdl_fLODMul`): B49 measured all model rendering at
+  ~1.6 ms a frame, and Nate wanted enemies at full detail.
+
+The log line `SAM3DS B55 PERF ...` confirms they were applied.
 
 ## A quicker check, no rebuild
 

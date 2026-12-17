@@ -1288,3 +1288,7 @@ Memory, Texture, Gfx_CTR SPIKE/FRAME) to the 1.52.0 copies and keeps B54's
 pad menus, NETRICSA pad and lazy sockets. No-rebuild check: 1.54.0 with
 sdmc:/sam3ds/synclog.txt. Record: phase2/patches/61-build55.md. Card:
 builds/test-card-build55.md.
+Same build, added on Nate's ask (use the game's own detail settings):
+tex_iEffectSize=6, tex_iEffectFiltering=0, shd_iStaticSize=7,
+wld_iDetailRemovingBias=5, set in SeriousSam.cpp's startup PERF block;
+none is read during a level load.
