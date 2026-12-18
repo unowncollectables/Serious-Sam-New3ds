@@ -1304,3 +1304,15 @@ none is read during a level load.
   3DS Speed/Normal/Quality preset (the PC GLSettings presets never matched
   citro3d); the boot-forced B46-B55 values became the Normal preset,
   applied once; PersistentSymbols.ini is saved on every Options apply.
+
+## Dec 18 — Build 56 (patch 62, v1.56.0): 1.52.0 load path back in the binary (Claude, source only)
+
+1.55.0 on hardware: Hatshepsut loads and plays, Sand Canyon stops on
+ALLOCFAIL (786528 B, one texture). The 1.54.0 and 1.55.0 logs lack two lines
+every 1.52.0 binary prints (`ZIPINDEX`, `SAVE fsync`) and ran a 10 MB
+read-ahead bracket on the level change that only the original ec4f69a
+ParallelPreload.cpp produces. So those CIAs were compiled with the pre-Dot
+Build 51 files, without Dot's level-change memory handling. build56/Sources
+is the complete overlay set (newest copy of every file), packaging refuses
+an ELF without the 1.52.0 stamps, and BUILDING.md has fresh-clone steps.
+Record: phase2/patches/62-build56.md. Card: builds/test-card-build56.md.
