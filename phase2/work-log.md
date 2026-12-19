@@ -1316,3 +1316,13 @@ Build 51 files, without Dot's level-change memory handling. build56/Sources
 is the complete overlay set (newest copy of every file), packaging refuses
 an ELF without the 1.52.0 stamps, and BUILDING.md has fresh-clone steps.
 Record: phase2/patches/62-build56.md. Card: builds/test-card-build56.md.
+
+## Dec 19 — Build 57 (patch 63, v1.57.0): busy-fight model detail, stutter line (Claude, source only)
+
+1.56.0 on hardware: loading perfect, "goodish". Its log puts quiet play at
+10-16 ms a frame and the slow spots at 28-46 ms, all big fights, with model
+drawing 10-25 ms of it (GPU 4-8 ms, never the limit). B57 lowers model mips
+only while model drawing is heavy (adaptive bias in GetMipModel, main view
+only, cap by preset: Speed 2.0, Normal 1.5, Quality off) and logs single
+slow frames as `SAM3DS B57 SLOW` lines. Load path untouched; build57/Sources
+complete. Record: phase2/patches/63-build57.md. Card: builds/test-card-build57.md.
