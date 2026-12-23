@@ -8,7 +8,7 @@ Serious Sam Classic, both Encounters, running natively on the New 3DS — one in
 
 ## Contents
 
-[Features](#features) · [About](#about) · [Getting started](#getting-started) · [Status](#status) · [Feedback](#feedback) · [Source and history](#source-and-history) · [Licence](#licence)
+[Features](#features) · [About](#about) · [See it in play](#see-it-in-play) · [Getting started](#getting-started) · [Status](#status) · [Feedback](#feedback) · [Source and history](#source-and-history) · [Licence](#licence)
 
 ---
 
@@ -31,6 +31,18 @@ Serious Sam Classic, both Encounters, running natively on the New 3DS — one in
 The port code is based on [fgsfdsfgs/Serious-Engine](https://github.com/fgsfdsfgs/Serious-Engine) (`psvita`), itself built on [Croteam's original source release](https://github.com/Croteam-official/Serious-Engine).
 
 This repository holds source code and documentation only. It contains no CIA, no retail game data, and no saves. You bring your own PC Classic data (`.gro` files); the port doesn't use Xbox or HD remaster data.
+
+## See it in play
+
+| ![The game selector: The First Encounter highlighted, The Second Encounter below it](assets/screens/sam-selector.png) | ![The First Encounter main menu, with the port's bottom-screen status display](assets/screens/sam-menu.png) |
+| --- | --- |
+| One install, both games: the selector. | The main menu, and the clean bottom-screen UI. |
+
+| ![The approach to Hatshepsut's temple at Deir el-Bahri in The First Encounter](assets/screens/sam-tfe-temple.png) | ![A Kleer skeleton mid-leap in a temple courtyard in The First Encounter](assets/screens/sam-tfe-fight.png) |
+| --- | --- |
+| The road to Hatshepsut's temple, Build 57. | A Kleer comes at you in the courtyard, Build 57. |
+
+Captures from the Build 56 and Build 57 verification runs (December 2026), recorded in Azahar at the console's native screen size — a 400×240 top screen over the 320×240 touch screen. The port is played on real hardware; screenshots are mono and can't show frame rate, so see Status for where it stands.
 
 ## Getting started
 
