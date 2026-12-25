@@ -14,7 +14,7 @@ Serious Sam Classic, both Encounters, running natively on the New 3DS — one in
 
 ## Features
 
-**Both Encounters, one install.** The First Encounter and The Second Encounter live in a single title behind an in-game selector — pick a game, and it loads as itself. One SD data root (`sdmc:/sam3ds/data/`), one HOME Menu icon.
+**Both Encounters, one install.** The First Encounter and The Second Encounter live in a single title behind an in-game selector — pick a game, and it loads as itself. One HOME Menu icon, and one data folder per game on the SD card (`sdmc:/sam3ds/data/` for The First Encounter, `sdmc:/sam3ds-tse/data/` for The Second Encounter).
 
 **Played on real hardware.** This isn't an emulator-only demo: the current line is played and tested on a physical New 3DS, deep into the campaign, with fast level loading.
 
