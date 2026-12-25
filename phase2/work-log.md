@@ -1262,3 +1262,67 @@ SPIKE line per hitch and a FRAME heartbeat line, and an fxlow.txt marker
 to halve effect-texture resolution. Not compiled here (no toolchain, no
 upstream checkout); ring logic host-tested. Record:
 phase2/patches/59-build53.md. Card: builds/test-card-build53.md.
+
+## Dec 16 — Build 54 (patch 60, v1.54.0): pad menus, NETRICSA pad, network sockets (Claude, source only)
+
+Nate: keep going past B53 in order fps, pad menus, multiplayer/TSE. Fps:
+no change (no Azahar or game data in the cloud, no in-level log yet).
+Menus: R applies in the option lists (mgVarApply had no pad route);
+NETRICSA D-pad left/right = message, L/R = category. Multiplayer: soc:U was
+only ever started by the witness net client, now compiled out; B54 starts
+it lazily on entering NETWORK. TSE: combined-build paths checked by
+reading. devkitARM now runs in the cloud via Docker, but the upstream
+engine is out of reach, so not compiled; the socket function compiled
+alone. Record: phase2/patches/60-build54.md. Card:
+builds/test-card-build54.md.
+
+## Dec 17 — Build 55 (patch 61, v1.55.0): level load fix (Claude, source only)
+
+1.54.0 (Ghost's compile of cefc823) passed Azahar but on Nate's New 3DS a
+level load slowed brush by brush (11.3 s for a 2 KB brush at 357/449)
+and never finished. The five files Ghost added to build52 are
+byte-identical to 1.52.0's build51 copies, and packaging is unchanged, so
+the only runtime change since 1.52.0 that runs during a load is B53's
+async log writer thread. B55 backs out every B53 engine change (Console,
+Memory, Texture, Gfx_CTR SPIKE/FRAME) to the 1.52.0 copies and keeps B54's
+pad menus, NETRICSA pad and lazy sockets. No-rebuild check: 1.54.0 with
+sdmc:/sam3ds/synclog.txt. Record: phase2/patches/61-build55.md. Card:
+builds/test-card-build55.md.
+Same build, added on Nate's ask (use the game's own detail settings):
+tex_iEffectSize=6, tex_iEffectFiltering=0, shd_iStaticSize=7,
+wld_iDetailRemovingBias=5, set in SeriousSam.cpp's startup PERF block;
+none is read during a level load.
+
+- Dec 17 (later): Nate asked for the detail settings in the menus. Added
+  Options > DETAIL AND SPEED (7 pad rows, applies at once, saved to
+  `Scripts/Sam3DSDetail.ini`, loaded at boot after the defaults). B46-B55
+  boot values are now first-run defaults only. Patch 61 and the 1.55.0
+  test card updated. Not compiled.
+
+- Dec 17 (later still): Nate wanted the original menus to work, not a new
+  one. DETAIL AND SPEED removed. Video Options PREFERENCES now applies a
+  3DS Speed/Normal/Quality preset (the PC GLSettings presets never matched
+  citro3d); the boot-forced B46-B55 values became the Normal preset,
+  applied once; PersistentSymbols.ini is saved on every Options apply.
+
+## Dec 18 — Build 56 (patch 62, v1.56.0): 1.52.0 load path back in the binary (Claude, source only)
+
+1.55.0 on hardware: Hatshepsut loads and plays, Sand Canyon stops on
+ALLOCFAIL (786528 B, one texture). The 1.54.0 and 1.55.0 logs lack two lines
+every 1.52.0 binary prints (`ZIPINDEX`, `SAVE fsync`) and ran a 10 MB
+read-ahead bracket on the level change that only the original ec4f69a
+ParallelPreload.cpp produces. So those CIAs were compiled with the pre-Dot
+Build 51 files, without Dot's level-change memory handling. build56/Sources
+is the complete overlay set (newest copy of every file), packaging refuses
+an ELF without the 1.52.0 stamps, and BUILDING.md has fresh-clone steps.
+Record: phase2/patches/62-build56.md. Card: builds/test-card-build56.md.
+
+## Dec 19 — Build 57 (patch 63, v1.57.0): busy-fight model detail, stutter line (Claude, source only)
+
+1.56.0 on hardware: loading perfect, "goodish". Its log puts quiet play at
+10-16 ms a frame and the slow spots at 28-46 ms, all big fights, with model
+drawing 10-25 ms of it (GPU 4-8 ms, never the limit). B57 lowers model mips
+only while model drawing is heavy (adaptive bias in GetMipModel, main view
+only, cap by preset: Speed 2.0, Normal 1.5, Quality off) and logs single
+slow frames as `SAM3DS B57 SLOW` lines. Load path untouched; build57/Sources
+complete. Record: phase2/patches/63-build57.md. Card: builds/test-card-build57.md.
